@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070b" />
+  <title>Zombie Gate — Hold the Castle</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23090b10'/%3E%3Cpath d='M12 52V24l10-8 10 8v10h14V16l8-6 8 6v36z' fill='%23c83232'/%3E%3Ccircle cx='32' cy='30' r='3' fill='%23e7c37a'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gl"></canvas>
+    <canvas id="overlay"></canvas>
+
+    <div id="ui">
+      <div id="topbar" class="hidden-ui">
+        <div class="panel hud-left">
+          <svg class="crest" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M6 42V20l8-7 8 7v8h10V12l7-6 8 6v30z" fill="currentColor"/>
+            <path d="M20 42V30a4 4 0 0 1 8 0v12z" fill="#0b0d12"/>
+          </svg>
+          <div class="gate-meta">
+            <div class="hud-label">The Castle</div>
+            <div class="bar gate-bar"><div id="gateFill" class="bar-fill"></div></div>
+            <div class="hud-sub"><span id="gateText">1000 / 1000</span><span class="dot">·</span><span id="killsText">0 slain</span><span class="dot">·</span><span id="scoreText">0 pts</span></div>
+          </div>
+        </div>
+
+        <div class="wave-hud">
+          <div id="waveLabel">WAVE 1 / 10</div>
+          <div id="phaseLabel">Prepare your defenses</div>
+          <div class="bar wave-bar"><div id="waveFill" class="bar-fill"></div></div>
+        </div>
+
+        <div class="hud-right">
+          <div class="panel gold-panel">
+            <span class="coin" aria-hidden="true">◆</span>
+            <span id="goldText">230</span>
+          </div>
+          <div class="btn-row">
+            <button id="btnSpeed" class="icon-btn" title="Game speed (F)">1×</button>
+            <button id="btnPause" class="icon-btn" title="Pause (P)">❚❚</button>
+            <button id="btnMute" class="icon-btn" title="Sound (M)">♪</button>
+            <button id="btnHelp" class="icon-btn" title="Help (?)">?</button>
+            <button id="btnRestart" class="icon-btn" title="Restart (R)">↻</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="bossBar" class="hidden">
+        <div class="boss-name">GATEBREAKER</div>
+        <div class="bar boss-track"><div id="bossFill" class="bar-fill"></div></div>
+      </div>
+
+      <div id="announce" class="hidden"><div id="announceTitle"></div><div id="announceSub"></div></div>
+      <div id="toast" class="hidden"></div>
+      <div id="tip" class="hidden"></div>
+
+      <div id="shopWrap" class="hidden-ui">
+        <div id="shopCards" class="shop-cards"></div>
+      </div>
+
+      <div id="towerPanel" class="panel side-panel hidden"></div>
+
+      <div id="startWaveWrap" class="hidden-ui">
+        <button id="btnWave" class="primary-btn">
+          <span class="btn-wave-icon">☠</span>
+          <span>
+            <span id="btnWaveLabel">Start Wave</span>
+            <small>Space</small>
+          </span>
+        </button>
+      </div>
+
+      <!-- Title screen -->
+      <div id="titleScreen" class="screen">
+        <div class="title-bg"></div>
+        <div class="title-inner">
+          <div class="title-kicker">A TOWER DEFENCE OF THE DAMNED</div>
+          <h1 class="game-title"><span>ZOMBIE</span><span class="title-gate">GATE</span></h1>
+          <div class="title-rule"><span></span><i>☠</i><span></span></div>
+          <p class="title-tag">The dead close in from every side. Hold the castle until dawn.</p>
+          <button id="btnStart" class="primary-btn big-btn">
+            <span class="btn-wave-icon">⚔</span>
+            <span>Defend the Castle</span>
+          </button>
+          <div class="title-controls">
+            <span><kbd>1</kbd>–<kbd>4</kbd> choose tower</span>
+            <span><kbd>Click</kbd> build / select</span>
+            <span><kbd>Space</kbd> next wave</span>
+            <span><kbd>F</kbd> speed</span>
+            <span><kbd>Wheel</kbd> zoom</span>
+            <span><kbd>P</kbd> pause</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- End screen -->
+      <div id="endScreen" class="screen hidden">
+        <div class="end-inner panel">
+          <div id="endKicker" class="title-kicker">THE NIGHT IS OVER</div>
+          <h2 id="endTitle">GATE CLEARED</h2>
+          <p id="endText"></p>
+          <div class="end-stats">
+            <div><span id="endWaves">0</span><label>Waves</label></div>
+            <div><span id="endKills">0</span><label>Slain</label></div>
+            <div><span id="endScore">0</span><label>Score</label></div>
+          </div>
+          <button id="btnAgain" class="primary-btn big-btn"><span class="btn-wave-icon">↻</span><span>Play Again</span></button>
+        </div>
+      </div>
+
+      <!-- Help modal -->
+      <div id="helpModal" class="screen hidden">
+        <div class="end-inner panel help-inner">
+          <div class="title-kicker">FIELD MANUAL</div>
+          <h2>Hold the Gate</h2>
+          <ul class="help-list">
+            <li><b>Towers</b> — pick a card or click an empty stone pad, then place your defence.</li>
+            <li><b>Gold</b> — earns from every kill and wave clear. Upgrade, sell, or build more.</li>
+            <li><b>Synergy</b> — Frost Spires slow the horde; Bombards and Storm Coils finish clusters on the eight roads.</li>
+            <li><b>Castle</b> — every zombie that reaches the walls damages the keep. At zero, the night is lost.</li>
+            <li><b>Keys</b> — <kbd>1</kbd>–<kbd>4</kbd> tower, <kbd>Space</kbd> wave, <kbd>U</kbd> upgrade, <kbd>X</kbd> sell, <kbd>F</kbd> speed, <kbd>P</kbd> pause, <kbd>Wheel</kbd>/<kbd>+</kbd>/<kbd>−</kbd> zoom (<kbd>0</kbd> reset), <kbd>Esc</kbd> cancel.</li>
+          </ul>
+          <button id="btnCloseHelp" class="primary-btn"><span>Close</span></button>
+        </div>
+      </div>
+
+      <div id="loading" class="screen"><div class="loading-box"><div class="loader"></div><div>Raising the gate…</div></div></div>
+    </div>
+  </div>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }
+  </script>
+  <script type="module" src="game3d.js"></script>
+</body>
+</html>

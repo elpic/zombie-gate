@@ -1,0 +1,1563 @@
+/// Zombie Gate — tower defence simulation core.
+///
+/// Runs natively for tests and compiles to a freestanding `wasm32-unknown-unknown` cdylib
+/// for the browser renderer (see web/). The renderer talks to this core through the
+/// exported `zg_*` C ABI and consumes a little-endian binary snapshot every frame.
+namespace zombie_gate;
+
+// ── Layout constants (kept in sync with web/config.js) ────────────────────────────────────────
+
+const PAD_N: u64 = 12u64
+const MAX_EVENTS: u64 = 700u64
+const MAX_ENEMIES: u64 = 160u64
+const MAX_PROJECTILES: u64 = 200u64
+const CASTLE_X: f64 = 640.0
+const CASTLE_Y: f64 = 350.0
+const GATE_X: f64 = 640.0
+const GATE_Y: f64 = 350.0
+const GATE_MAX_HP: i32 = 1000
+const START_GOLD: i32 = 260
+const WAVES: i32 = 10
+
+// 8 outer ring pads between the approach roads + 4 inner courtyard pads.
+const PAD_X: [f64; 12] = [917.0, 727.0, 532.0, 327.0, 363.0, 539.0, 760.0, 953.0, 548.0, 732.0, 548.0, 732.0]
+const PAD_Y: [f64; 12] = [451.0, 590.0, 581.0, 496.0, 249.0, 73.0, 92.0, 204.0, 284.0, 284.0, 416.0, 416.0]
+
+// Free-roaming zombies: spawn around the perimeter and steer to the castle wall.
+// Contact radii (sim px): the curtain wall face, and the gatehouses that protrude at each of the 8 gate directions.
+const WALL_FACE: f64 = 178.5
+const GATE_FACE: f64 = 188.0
+const GATE_COS_MIN: f64 = 0.914
+const REF_DIST: f64 = 450.0
+const SPAWN_HW: f64 = 665.0
+const SPAWN_HH: f64 = 400.0
+const SEP_R: f64 = 14.0
+const SEP_R2: f64 = 196.0
+// Steering clearance around raised pad platforms (towers) and walled mausoleum crypts.
+const PAD_KEEP: f64 = 26.0
+const PAD_AVOID: f64 = 40.0
+const PAD_AVOID2: f64 = 1600.0
+const CRYPT_N: u64 = 4u64
+const CRYPT_X: [f64; 4] = [1021.0, 929.0, 177.0, 262.0]
+const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
+const CRYPT_KEEP: f64 = 44.0
+const CRYPT_AVOID: f64 = 62.0
+const CRYPT_AVOID2: f64 = 3844.0
+
+// Event kinds
+const EV_SHOT: i32 = 1
+const EV_HIT: i32 = 2
+const EV_DIE: i32 = 3
+const EV_EXPLOSION: i32 = 4
+const EV_GATE_HIT: i32 = 5
+const EV_WAVE_START: i32 = 6
+const EV_WAVE_CLEAR: i32 = 7
+const EV_BUILD: i32 = 8
+const EV_UPGRADE: i32 = 9
+const EV_SELL: i32 = 10
+const EV_LIGHTNING: i32 = 11
+const EV_SPLIT: i32 = 12
+const EV_VICTORY: i32 = 13
+const EV_DEFEAT: i32 = 14
+const EV_FROST_BURST: i32 = 15
+const EV_BOSS_ENTER: i32 = 16
+
+// ── Data ───────────────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+struct Enemy {
+    alive: bool,
+    kind: i32,
+    id: u32,
+    hp: f64,
+    max_hp: f64,
+    speed: f64,
+    t: f64,
+    x: f64,
+    y: f64,
+    gx: f64,
+    gy: f64,
+    angle: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    flash_t: f64,
+    reward: i32,
+    gate_dmg: i32,
+    split_ok: bool,
+}
+
+@derive(Copy)
+struct Tower {
+    kind: i32,
+    level: i32,
+    cd: f64,
+    angle: f64,
+    recoil: f64,
+    invested: i32,
+}
+
+@derive(Copy)
+struct Projectile {
+    alive: bool,
+    id: u32,
+    kind: i32,
+    src_pad: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+    target_id: u32,
+    speed: f64,
+    dmg: f64,
+    aoe: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    t: f64,
+    dur: f64,
+    arc: f64,
+}
+
+@derive(Copy)
+struct Event {
+    kind: i32,
+    a: i32,
+    b: i32,
+    c: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+}
+
+@derive(Copy)
+struct EnemyDef {
+    hp: f64,
+    speed: f64,
+    reward: i32,
+    gate_dmg: i32,
+}
+
+@derive(Copy)
+struct TowerStats {
+    dmg: f64,
+    range: f64,
+    cd: f64,
+    aoe: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    chains: i32,
+    proj_kind: i32,
+    proj_speed: f64,
+}
+
+struct GameState {
+    rng: std.rand.Rng,
+    seed: u64,
+    time_ms: u32,
+    acc_us: u64,
+    phase: i32,
+    wave: i32,
+    gold: i32,
+    gate_hp: i32,
+    gate_max: i32,
+    kills: u32,
+    score: u32,
+    seq: u32,
+    towers: Vec<Tower>,
+    enemies: Vec<Enemy>,
+    projectiles: Vec<Projectile>,
+    events: Vec<Event>,
+    queue: Vec<u8>,
+    queue_gap: Vec<f64>,
+    queue_idx: u64,
+    spawn_timer: f64,
+    next_id: u32,
+    next_proj_id: u32,
+    boss_spawned: bool,
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────────────────────
+
+fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn dist2(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+fn enc_pos(v: f64) -> u32 {
+    let x = (v + 1024.0) * 32.0
+    if x < 0.0 { 0u32 } else if x > 4000000000.0 { 4000000000u32 } else { x.to_u32() }
+}
+
+fn enc_scale(v: f64, scale: f64) -> u32 {
+    let x = v * scale
+    if x < 0.0 { 0u32 } else if x > 4000000000.0 { 4000000000u32 } else { x.to_u32() }
+}
+
+fn enc_angle(a: f64) -> u32 {
+    let two_pi = 6.283185307179586
+    let turns = a / two_pi
+    let f = turns - std.f64.floor(turns)
+    let v = f * 65536.0
+    if v < 0.0 { 0u32 } else if v >= 65535.0 { 65535u32 } else { v.to_u32() }
+}
+
+fn emit(mut st: GameState, kind: i32, a: i32, b: i32, c: i32, x: f64, y: f64, z: f64, w: f64) {
+    if st.events.len() < MAX_EVENTS {
+        st.events.push(Event { kind: kind, a: a, b: b, c: c, x: x, y: y, z: z, w: w })
+    }
+}
+
+// ── Content tables ─────────────────────────────────────────────────────────────────────────────
+
+fn enemy_def(kind: i32) -> EnemyDef {
+    match kind {
+        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 15 },
+        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 12 },
+        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 50 },
+        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 28 },
+        _ => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 350 },
+    }
+}
+
+fn tower_cost(kind: i32) -> i32 {
+    match kind {
+        0 => 70,
+        1 => 115,
+        2 => 85,
+        3 => 140,
+        _ => 0,
+    }
+}
+
+fn upgrade_cost(kind: i32, level: i32) -> i32 {
+    match kind {
+        0 => if level == 1 { 60 } else { 95 },
+        1 => if level == 1 { 95 } else { 150 },
+        2 => if level == 1 { 70 } else { 110 },
+        3 => if level == 1 { 110 } else { 170 },
+        _ => 0,
+    }
+}
+
+fn tower_stats(kind: i32, level: i32) -> TowerStats {
+    let lv: i32 = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    match kind {
+        0 => {
+            let d = 15.0 * (1.0 + if lv == 2 { 0.55 } else if lv >= 3 { 0.55 + 0.55 * 1.55 } else { 0.0 })
+            let r = 155.0 * (1.0 + 0.08 * extra)
+            let cd = 0.62 * (1.0 - 0.10 * extra)
+            TowerStats { dmg: d, range: r, cd: cd, aoe: 0.0, slow_t: 0.0, slow_factor: 1.0, chains: 1, proj_kind: 0, proj_speed: 620.0 }
+        },
+        1 => {
+            let d = 42.0 * (if lv == 2 { 1.0 + 0.65 } else if lv >= 3 { 1.0 + 0.65 + 0.75 } else { 1.0 })
+            let r = 170.0 * (1.0 + 0.10 * extra)
+            let cd = 1.9 * (1.0 - 0.08 * extra)
+            let aoe = 58.0 + 6.0 * extra
+            TowerStats { dmg: d, range: r, cd: cd, aoe: aoe, slow_t: 0.0, slow_factor: 1.0, chains: 1, proj_kind: 1, proj_speed: 340.0 }
+        },
+        2 => {
+            let d = 6.0 * (if lv == 2 { 1.5 } else if lv >= 3 { 1.5 * 1.6 } else { 1.0 })
+            let r = 132.0 * (1.0 + 0.08 * extra)
+            let cd = 0.95 * (1.0 - 0.08 * extra)
+            let aoe = 42.0 + 5.0 * extra
+            let sf = 0.55 - 0.07 * if extra > 2.0 { 2.0 } else { extra }
+            TowerStats { dmg: d, range: r, cd: cd, aoe: aoe, slow_t: 2.2, slow_factor: sf, chains: 1, proj_kind: 2, proj_speed: 430.0 }
+        },
+        _ => {
+            let d = 28.0 * (if lv == 2 { 1.6 } else if lv >= 3 { 1.6 * 1.6 } else { 1.0 })
+            let r = 148.0 * (1.0 + 0.10 * extra)
+            let cd = 1.15 * (1.0 - 0.08 * extra)
+            let chains = 3 + (lv - 1)
+            TowerStats { dmg: d, range: r, cd: cd, aoe: 0.0, slow_t: 0.0, slow_factor: 1.0, chains: chains, proj_kind: 3, proj_speed: 0.0 }
+        },
+    }
+}
+
+// ── State lifecycle ────────────────────────────────────────────────────────────────────────────
+
+fn reset_state(mut st: GameState, seed: u64) {
+    st.rng = std.rand.seeded(seed)
+    st.seed = seed
+    st.time_ms = 0
+    st.acc_us = 0
+    st.phase = 0
+    st.wave = 0
+    st.gold = START_GOLD
+    st.gate_hp = GATE_MAX_HP
+    st.gate_max = GATE_MAX_HP
+    st.kills = 0
+    st.score = 0
+    st.seq = 0
+    st.towers.clear()
+    let i = 0u64
+    while i < PAD_N {
+        st.towers.push(Tower { kind: -1, level: 0, cd: 0.0, angle: 0.0, recoil: 0.0, invested: 0 })
+        i += 1
+    }
+    st.enemies.clear()
+    st.projectiles.clear()
+    st.events.clear()
+    st.queue.clear()
+    st.queue_gap.clear()
+    st.queue_idx = 0
+    st.spawn_timer = 0.0
+    st.next_id = 1
+    st.next_proj_id = 1
+    st.boss_spawned = false
+}
+
+fn new_state(seed: u64) -> GameState {
+    let st = GameState {
+        rng: std.rand.seeded(seed),
+        seed: seed,
+        time_ms: 0,
+        acc_us: 0,
+        phase: 0,
+        wave: 0,
+        gold: START_GOLD,
+        gate_hp: GATE_MAX_HP,
+        gate_max: GATE_MAX_HP,
+        kills: 0,
+        score: 0,
+        seq: 0,
+        towers: Vec.new(),
+        enemies: Vec.new(),
+        projectiles: Vec.new(),
+        events: Vec.new(),
+        queue: Vec.new(),
+        queue_gap: Vec.new(),
+        queue_idx: 0,
+        spawn_timer: 0.0,
+        next_id: 1,
+        next_proj_id: 1,
+        boss_spawned: false,
+    }
+    reset_state(mut st, seed)
+    st
+}
+
+// ── Spawning & combat ──────────────────────────────────────────────────────────────────────────
+
+fn wave_hp_scale(wave: i32) -> f64 {
+    let w = (wave - 1).to_f64()
+    if w < 0.0 { return 1.0 }
+    1.0 + 0.115 * w + 0.0105 * w * w
+}
+
+fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64, hp_mult: f64, speed_mult: f64) -> u32 {
+    if st.enemies.len() >= MAX_ENEMIES {
+        return 0u32
+    }
+    let def = enemy_def(kind)
+    let hp = def.hp * wave_hp_scale(st.wave) * hp_mult
+    let dist = std.f64.hypot(gx - x, gy - y)
+    let norm = clamp_f64(dist / REF_DIST, 0.55, 1.75)
+    let ang = std.f64.atan2(gy - y, gx - x)
+    let id = st.next_id
+    st.next_id += 1
+    st.enemies.push(Enemy {
+        alive: true,
+        kind: kind,
+        id: id,
+        hp: hp,
+        max_hp: hp,
+        speed: def.speed * speed_mult * norm,
+        t: 0.0,
+        x: x,
+        y: y,
+        gx: gx,
+        gy: gy,
+        angle: ang,
+        slow_t: 0.0,
+        slow_factor: 1.0,
+        flash_t: 0.0,
+        reward: def.reward,
+        gate_dmg: def.gate_dmg,
+        split_ok: true,
+    })
+    id
+}
+
+/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
+fn wall_contact_radius(ang: f64) -> f64 {
+    let c = std.f64.cos(ang * 4.0)
+    let ca = if c < 0.0 { -c } else { c }
+    let t = (ca - GATE_COS_MIN) / (1.0 - GATE_COS_MIN)
+    let g = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    WALL_FACE + (GATE_FACE - WALL_FACE) * g
+}
+
+/// Spawn anywhere around the map perimeter and steer toward a random point on the castle wall.
+fn spawn_wave_enemy(mut st: GameState, kind: i32) -> u32 {
+    let a = st.rng.unit() * 6.283185307179586
+    let c = std.f64.cos(a)
+    let s = std.f64.sin(a)
+    let ac = if c < 0.0 { -c } else { c }
+    let asn = if s < 0.0 { -s } else { s }
+    let rs_x = if ac > 0.0001 { SPAWN_HW / ac } else { 1000000.0 }
+    let rs_y = if asn > 0.0001 { SPAWN_HH / asn } else { 1000000.0 }
+    let r0 = (if rs_x < rs_y { rs_x } else { rs_y }) + 12.0
+    let sx = CASTLE_X + c * r0
+    let sy = CASTLE_Y + s * r0
+    let ga = a + (st.rng.unit() - 0.5) * 0.95
+    let gr = wall_contact_radius(ga)
+    let gx = CASTLE_X + std.f64.cos(ga) * gr
+    let gy = CASTLE_Y + std.f64.sin(ga) * gr
+    spawn_enemy_at(mut st, kind, sx, sy, gx, gy, 1.0, 1.0)
+}
+
+fn find_enemy_idx(st: GameState, id: u32) -> i32 {
+    let i = 0u64
+    let n = st.enemies.len()
+    while i < n {
+        let e = st.enemies[i]
+        if e.alive && e.id == id {
+            return i.to_i32()
+        }
+        i += 1
+    }
+    -1
+}
+
+fn find_target(st: GameState, x: f64, y: f64, range: f64) -> i32 {
+    let r2 = range * range
+    let best: i32 = -1
+    let best_dc = 1.0e18
+    let i = 0u64
+    let n = st.enemies.len()
+    while i < n {
+        let e = st.enemies[i]
+        if e.alive {
+            let d2 = dist2(x, y, e.x, e.y)
+            if d2 <= r2 {
+                let dc = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
+                if best < 0 || dc < best_dc {
+                    best = i.to_i32()
+                    best_dc = dc
+                }
+            }
+        }
+        i += 1
+    }
+    best
+}
+
+fn apply_slow(mut st: GameState, idx: u64, slow_t: f64, factor: f64) {
+    let e = st.enemies[idx]
+    if !e.alive { return }
+    if e.slow_t <= 0.0 || factor < e.slow_factor {
+        e.slow_factor = factor
+    }
+    if slow_t > e.slow_t {
+        e.slow_t = slow_t
+    }
+    st.enemies[idx] = e
+}
+
+fn apply_damage(mut st: GameState, idx: u64, dmg: f64, src_kind: i32) {
+    if idx >= st.enemies.len() { return }
+    let e = st.enemies[idx]
+    if !e.alive { return }
+    e.hp -= dmg
+    e.flash_t = 0.16
+    let dmg_i = std.f64.round(dmg).to_i32()
+    emit(mut st, EV_HIT, src_kind, dmg_i, e.kind, e.x, e.y, 0.0, 0.0)
+    if e.hp <= 0.0 {
+        e.hp = 0.0
+        e.alive = false
+        let reward = e.reward
+        let kind = e.kind
+        let ex = e.x
+        let ey = e.y
+        let egx = e.gx
+        let egy = e.gy
+        let split_ok = e.split_ok && kind == 3
+        st.enemies[idx] = e
+        st.kills += 1
+        st.score += (reward * 10).to_u32()
+        st.gold += reward
+        emit(mut st, EV_DIE, kind, reward, 0, ex, ey, 0.0, 0.0)
+        if split_ok && st.enemies.len() < MAX_ENEMIES - 2 {
+            emit(mut st, EV_SPLIT, 2, 0, 0, ex, ey, 0.0, 0.0)
+            let s: i32 = 0
+            while s < 2 {
+                let off = if s == 0 { -14.0 } else { 14.0 }
+                let nid = spawn_enemy_at(mut st, 0, ex + off, ey + 8.0, egx + off, egy + 8.0, 0.45, 1.05)
+                if nid != 0u32 {
+                    let ni = st.enemies.len() - 1
+                    let ne = st.enemies[ni]
+                    ne.reward = 3
+                    ne.gate_dmg = 7
+                    st.enemies[ni] = ne
+                }
+                s += 1
+            }
+        }
+    } else {
+        st.enemies[idx] = e
+    }
+}
+
+fn aoe_damage(mut st: GameState, x: f64, y: f64, radius: f64, dmg: f64, src_kind: i32) {
+    let r2 = radius * radius
+    let n = st.enemies.len()
+    let i = 0u64
+    while i < n {
+        let e = st.enemies[i]
+        if e.alive && dist2(x, y, e.x, e.y) <= r2 {
+            apply_damage(mut st, i, dmg, src_kind)
+        }
+        i += 1
+    }
+}
+
+fn aoe_frost(mut st: GameState, x: f64, y: f64, radius: f64, dmg: f64, slow_t: f64, slow_factor: f64) {
+    let r2 = radius * radius
+    let n = st.enemies.len()
+    let i = 0u64
+    while i < n {
+        let e = st.enemies[i]
+        if e.alive && dist2(x, y, e.x, e.y) <= r2 {
+            apply_damage(mut st, i, dmg, 2)
+            if i < st.enemies.len() && st.enemies[i].alive {
+                apply_slow(mut st, i, slow_t, slow_factor)
+            }
+        }
+        i += 1
+    }
+}
+
+fn push_projectile(mut st: GameState, p: Projectile) {
+    if st.projectiles.len() >= MAX_PROJECTILES {
+        return
+    }
+    st.projectiles.push(move p)
+}
+
+fn fire_tesla(mut st: GameState, pad: u64, t: Tower, stats: TowerStats, target_idx: i32) {
+    let px = PAD_X[pad]
+    let py = PAD_Y[pad]
+    let hit_ids: [u32; 8] = [0u32; 8]
+    let hit_n: u64 = 0
+    let cur = target_idx
+    let sx = px
+    let sy = py
+    let jump: i32 = 0
+    let chains = if stats.chains > 8 { 8 } else { stats.chains }
+    while jump < chains && cur >= 0 {
+        let ci = cur.to_u64()
+        if ci >= st.enemies.len() { break }
+        let e = st.enemies[ci]
+        if !e.alive { break }
+        hit_ids[hit_n] = e.id
+        hit_n += 1
+        emit(mut st, EV_LIGHTNING, pad.to_i32(), jump, e.id.to_i32(), e.x, e.y, sx, sy)
+        let dmg = stats.dmg * (if jump == 0 { 1.0 } else { 0.82 })
+        apply_damage(mut st, ci, dmg, 3)
+        let lx = e.x
+        let ly = e.y
+        jump += 1
+        if jump >= chains { break }
+        // Find nearest living enemy not yet hit within chain radius.
+        let best: i32 = -1
+        let best_d2 = 118.0 * 118.0
+        let n = st.enemies.len()
+        let i = 0u64
+        while i < n {
+            let o = st.enemies[i]
+            if o.alive {
+                let seen = false
+                let h = 0u64
+                while h < hit_n {
+                    if hit_ids[h] == o.id { seen = true }
+                    h += 1
+                }
+                if !seen {
+                    // Do not chain to enemies far outside the tower's reach.
+                    if dist2(px, py, o.x, o.y) <= (stats.range + 55.0) * (stats.range + 55.0) {
+                        let d2 = dist2(lx, ly, o.x, o.y)
+                        if d2 < best_d2 {
+                            best_d2 = d2
+                            best = i.to_i32()
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        cur = best
+        sx = lx
+        sy = ly
+    }
+    // Suppress unused tower parameter warning style: tower level is in event metadata only.
+    let _ = t.level
+}
+
+fn spawn_shot(mut st: GameState, pad: u64, t: Tower, stats: TowerStats, e: Enemy) {
+    let px = PAD_X[pad]
+    let py = PAD_Y[pad]
+    let ang = std.f64.atan2(e.y - py, e.x - px)
+    let muzzle_x = px + std.f64.cos(ang) * 26.0
+    let muzzle_y = py + std.f64.sin(ang) * 26.0
+    if stats.proj_kind == 3 {
+        emit(mut st, EV_SHOT, pad.to_i32(), 3, t.level, e.x, e.y, muzzle_x, muzzle_y)
+        let ti = find_enemy_idx(st, e.id)
+        fire_tesla(mut st, pad, t, stats, ti)
+        return
+    }
+    emit(mut st, EV_SHOT, pad.to_i32(), stats.proj_kind, t.level, e.x, e.y, muzzle_x, muzzle_y)
+    let id = st.next_proj_id
+    st.next_proj_id += 1
+    if stats.proj_kind == 1 {
+        let dist = std.f64.hypot(e.x - muzzle_x, e.y - muzzle_y)
+        let dur = clamp_f64(dist / stats.proj_speed + 0.35, 0.45, 1.5)
+        let arc = 70.0 + dist * 0.12
+        push_projectile(mut st, Projectile {
+            alive: true, id: id, kind: 1, src_pad: pad.to_i32(),
+            x: muzzle_x, y: muzzle_y, z: 0.0,
+            sx: muzzle_x, sy: muzzle_y, tx: e.x, ty: e.y,
+            target_id: e.id, speed: stats.proj_speed, dmg: stats.dmg,
+            aoe: stats.aoe, slow_t: 0.0, slow_factor: 1.0,
+            t: 0.0, dur: dur, arc: arc,
+        })
+    } else {
+        push_projectile(mut st, Projectile {
+            alive: true, id: id, kind: stats.proj_kind, src_pad: pad.to_i32(),
+            x: muzzle_x, y: muzzle_y, z: 0.0,
+            sx: muzzle_x, sy: muzzle_y, tx: e.x, ty: e.y,
+            target_id: e.id, speed: stats.proj_speed, dmg: stats.dmg,
+            aoe: stats.aoe, slow_t: stats.slow_t, slow_factor: stats.slow_factor,
+            t: 0.0, dur: 0.0, arc: 0.0,
+        })
+    }
+}
+
+fn turn_towards(cur: f64, want: f64, max_step: f64) -> f64 {
+    let pi = 3.141592653589793
+    let d = want - cur
+    while d > pi { d -= 6.283185307179586 }
+    while d < -pi { d += 6.283185307179586 }
+    if d > max_step { d = max_step } else if d < -max_step { d = -max_step }
+    cur + d
+}
+
+// ── Wave composition ───────────────────────────────────────────────────────────────────────────
+
+fn push_enemy_kinds(mut st: GameState, kind: u8, count: i32) {
+    let i: i32 = 0
+    while i < count {
+        st.queue.push(kind)
+        i += 1
+    }
+}
+
+fn build_wave(mut st: GameState, wave: i32) {
+    st.queue.clear()
+    st.queue_gap.clear()
+    st.queue_idx = 0
+    st.spawn_timer = 0.0
+    st.boss_spawned = false
+    match wave {
+        1 => { push_enemy_kinds(mut st, 0u8, 10) },
+        2 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 6) },
+        3 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 7); push_enemy_kinds(mut st, 2u8, 2) },
+        4 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 8); push_enemy_kinds(mut st, 3u8, 4) },
+        5 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 9); push_enemy_kinds(mut st, 2u8, 3); push_enemy_kinds(mut st, 3u8, 5) },
+        6 => { push_enemy_kinds(mut st, 0u8, 16); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 2u8, 4); push_enemy_kinds(mut st, 3u8, 6) },
+        7 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 15); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 6) },
+        8 => { push_enemy_kinds(mut st, 0u8, 18); push_enemy_kinds(mut st, 1u8, 14); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 8) },
+        9 => { push_enemy_kinds(mut st, 0u8, 16); push_enemy_kinds(mut st, 1u8, 20); push_enemy_kinds(mut st, 2u8, 8); push_enemy_kinds(mut st, 3u8, 10) },
+        _ => { push_enemy_kinds(mut st, 0u8, 18); push_enemy_kinds(mut st, 1u8, 16); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 8); push_enemy_kinds(mut st, 4u8, 1) },
+    }
+    // Deterministic shuffle (Fisher–Yates) so waves mix, with the boss held back until ~22%.
+    let n = st.queue.len()
+    let i = n
+    while i > 1 {
+        i -= 1
+        let j = st.rng.below(i + 1)
+        let a = st.queue[i]
+        let b = st.queue[j]
+        st.queue[i] = b
+        st.queue[j] = a
+    }
+    if wave >= 10 {
+        // Find boss and move it to index n/4.
+        let bi: u64 = 0
+        let found = false
+        let k = 0u64
+        while k < st.queue.len() {
+            if st.queue[k] == 4u8 {
+                bi = k
+                found = true
+                break
+            }
+            k += 1
+        }
+        if found {
+            let target = st.queue.len() / 5
+            let boss = st.queue[bi]
+            // Rotate right from target..bi
+            let p = bi
+            while p > target {
+                st.queue[p] = st.queue[p - 1]
+                p -= 1
+            }
+            st.queue[target] = boss
+        }
+    }
+    let base_gap = match wave {
+        1 => 0.78,
+        2 => 0.62,
+        3 => 0.58,
+        4 => 0.54,
+        5 => 0.50,
+        6 => 0.46,
+        7 => 0.42,
+        8 => 0.39,
+        9 => 0.36,
+        _ => 0.40,
+    }
+    let g = 0u64
+    while g < st.queue.len() {
+        let jitter = st.rng.unit() * 0.12
+        st.queue_gap.push(base_gap + jitter)
+        g += 1
+    }
+}
+
+fn start_wave(mut st: GameState) -> i32 {
+    if st.phase != 0 || st.wave >= WAVES {
+        return -1
+    }
+    st.wave += 1
+    st.phase = 1
+    build_wave(mut st, st.wave)
+    st.spawn_timer = 0.35
+    emit(mut st, EV_WAVE_START, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
+    0
+}
+
+// ── Simulation tick ────────────────────────────────────────────────────────────────────────────
+
+fn compact_projectiles(mut st: GameState) {
+    if st.projectiles.len() < 120 {
+        return
+    }
+    let alive_n = 0u64
+    let n = st.projectiles.len()
+    let i = 0u64
+    while i < n {
+        if st.projectiles[i].alive { alive_n += 1 }
+        i += 1
+    }
+    if alive_n * 2 > n {
+        return
+    }
+    let np: Vec<Projectile> = Vec.new()
+    i = 0
+    while i < n {
+        let p = st.projectiles[i]
+        if p.alive { np.push(p) }
+        i += 1
+    }
+    st.projectiles = np
+}
+
+fn tick(mut st: GameState, dt: f64) {
+    if st.phase == 2 || st.phase == 3 {
+        return
+    }
+    // Spawn queue
+    if st.phase == 1 {
+        let qn = st.queue.len()
+        if st.queue_idx < qn {
+            st.spawn_timer -= dt
+            if st.spawn_timer <= 0.0 {
+                let kind = st.queue[st.queue_idx].to_i32()
+                let nid = spawn_wave_enemy(mut st, kind)
+                if nid != 0u32 && kind == 4 {
+                    st.boss_spawned = true
+                    emit(mut st, EV_BOSS_ENTER, 4, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                }
+                st.queue_idx += 1
+                if st.queue_idx < st.queue_gap.len() {
+                    st.spawn_timer = st.queue_gap[st.queue_idx]
+                } else {
+                    st.spawn_timer = 999.0
+                }
+            }
+        }
+    }
+
+    // Towers
+    let padn = st.towers.len()
+    let ti = 0u64
+    while ti < padn && st.phase != 3 {
+        let t = st.towers[ti]
+        if t.kind >= 0 {
+            if t.recoil > 0.0 {
+                t.recoil -= dt
+                if t.recoil < 0.0 { t.recoil = 0.0 }
+            }
+            let px = PAD_X[ti]
+            let py = PAD_Y[ti]
+            let stats = tower_stats(t.kind, t.level)
+            let idx = find_target(st, px, py, stats.range)
+            if idx >= 0 {
+                let e = st.enemies[idx.to_u64()]
+                let want = std.f64.atan2(e.y - py, e.x - px)
+                t.angle = turn_towards(t.angle, want, dt * 8.0)
+                if t.cd <= 0.0 {
+                    t.cd = stats.cd
+                    t.recoil = 0.26
+                    spawn_shot(mut st, ti, t, stats, e)
+                }
+            }
+            if t.cd > 0.0 {
+                t.cd -= dt
+                if t.cd < 0.0 { t.cd = 0.0 }
+            }
+        }
+        st.towers[ti] = t
+        ti += 1
+    }
+
+    // Enemies
+    let i = 0u64
+    while i < st.enemies.len() && st.phase != 3 {
+        let e = st.enemies[i]
+        if e.alive {
+            if e.flash_t > 0.0 {
+                e.flash_t -= dt
+                if e.flash_t < 0.0 { e.flash_t = 0.0 }
+            }
+            if e.slow_t > 0.0 {
+                e.slow_t -= dt
+                if e.slow_t <= 0.0 {
+                    e.slow_t = 0.0
+                    e.slow_factor = 1.0
+                }
+            }
+            let sp = e.speed * (if e.slow_t > 0.0 { e.slow_factor } else { 1.0 })
+            let dx = e.gx - e.x
+            let dy = e.gy - e.y
+            let d = std.f64.hypot(dx, dy)
+            let ux = if d > 0.001 { dx / d } else { 0.0 }
+            let uy = if d > 0.001 { dy / d } else { 0.0 }
+            // soft separation from neighbours so the horde spreads out like a crowd
+            let sx_sum = 0.0
+            let sy_sum = 0.0
+            let n_all = st.enemies.len()
+            let j = 0u64
+            while j < n_all {
+                if j != i {
+                    let o = st.enemies[j]
+                    if o.alive {
+                        let ddx = e.x - o.x
+                        let ddy = e.y - o.y
+                        let d2 = ddx * ddx + ddy * ddy
+                        if d2 > 0.01 && d2 < SEP_R2 {
+                            let dd = std.f64.sqrt(d2)
+                            let w = (SEP_R - dd) / SEP_R
+                            sx_sum += (ddx / dd) * w
+                            sy_sum += (ddy / dd) * w
+                        }
+                    }
+                }
+                j += 1
+            }
+            let vx0 = ux + sx_sum * 0.85
+            let vy0 = uy + sy_sum * 0.85
+            let vl = std.f64.hypot(vx0, vy0)
+            let vx = if vl > 0.0001 { vx0 / vl } else { ux }
+            let vy = if vl > 0.0001 { vy0 / vl } else { uy }
+            // slide around raised tower pads instead of walking through them
+            let pk = 0u64
+            while pk < PAD_N {
+                let pdx = e.x - PAD_X[pk]
+                let pdy = e.y - PAD_Y[pk]
+                let pd2 = pdx * pdx + pdy * pdy
+                if pd2 > 0.01 && pd2 < PAD_AVOID2 {
+                    let pd = std.f64.sqrt(pd2)
+                    let rx = pdx / pd
+                    let ry = pdy / pd
+                    let into = vx * rx + vy * ry
+                    if into < 0.0 {
+                        let tx0 = -ry
+                        let ty0 = rx
+                        let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                        let tx = tx0 * side
+                        let ty = ty0 * side
+                        let w = clamp_f64((PAD_AVOID - pd) / (PAD_AVOID - PAD_KEEP), 0.0, 1.0)
+                        let k = 0.4 + 0.6 * w
+                        let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                        let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                        let nl = std.f64.hypot(nvx, nvy)
+                        if nl > 0.0001 {
+                            vx = nvx / nl
+                            vy = nvy / nl
+                        }
+                    }
+                    if pd < PAD_KEEP {
+                        let push = (PAD_KEEP - pd) * 0.5
+                        e.x += rx * push
+                        e.y += ry * push
+                    }
+                }
+                pk += 1
+            }
+            // slide around the walled mausoleum crypts
+            let ck = 0u64
+            while ck < CRYPT_N {
+                let pdx = e.x - CRYPT_X[ck]
+                let pdy = e.y - CRYPT_Y[ck]
+                let pd2 = pdx * pdx + pdy * pdy
+                if pd2 > 0.01 && pd2 < CRYPT_AVOID2 {
+                    let pd = std.f64.sqrt(pd2)
+                    let rx = pdx / pd
+                    let ry = pdy / pd
+                    let into = vx * rx + vy * ry
+                    if into < 0.0 {
+                        let tx0 = -ry
+                        let ty0 = rx
+                        let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                        let tx = tx0 * side
+                        let ty = ty0 * side
+                        let w = clamp_f64((CRYPT_AVOID - pd) / (CRYPT_AVOID - CRYPT_KEEP), 0.0, 1.0)
+                        let k = 0.4 + 0.6 * w
+                        let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                        let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                        let nl = std.f64.hypot(nvx, nvy)
+                        if nl > 0.0001 {
+                            vx = nvx / nl
+                            vy = nvy / nl
+                        }
+                    }
+                    if pd < CRYPT_KEEP {
+                        let push = (CRYPT_KEEP - pd) * 0.5
+                        e.x += rx * push
+                        e.y += ry * push
+                    }
+                }
+                ck += 1
+            }
+            e.x += vx * sp * dt
+            e.y += vy * sp * dt
+            e.t += sp * dt
+            e.angle = std.f64.atan2(vy, vx)
+            let gd2 = dist2(e.x, e.y, e.gx, e.gy)
+            let cd2 = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
+            let eang = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+            let er = wall_contact_radius(eang)
+            if gd2 <= 100.0 || cd2 <= er * er {
+                e.alive = false
+                let dmg = e.gate_dmg
+                let kind = e.kind
+                let ex = e.x
+                let ey = e.y
+                st.enemies[i] = e
+                st.gate_hp -= dmg
+                emit(mut st, EV_GATE_HIT, kind, dmg, 0, GATE_X, GATE_Y, ex, ey)
+                if st.gate_hp <= 0 {
+                    st.gate_hp = 0
+                    st.phase = 3
+                    emit(mut st, EV_DEFEAT, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                }
+            } else {
+                st.enemies[i] = e
+            }
+        }
+        i += 1
+    }
+
+    // Projectiles
+    let pi = 0u64
+    while pi < st.projectiles.len() && st.phase != 3 {
+        let p = st.projectiles[pi]
+        if p.alive {
+            if p.kind == 1 {
+                p.t += dt / p.dur
+                if p.t >= 1.0 {
+                    p.t = 1.0
+                    p.x = p.tx
+                    p.y = p.ty
+                    p.z = 0.0
+                    p.alive = false
+                    let ex = p.x
+                    let ey = p.y
+                    let aoe = p.aoe
+                    let dmg = p.dmg
+                    aoe_damage(mut st, ex, ey, aoe, dmg, 1)
+                    emit(mut st, EV_EXPLOSION, std.f64.round(aoe).to_i32(), 1, 0, ex, ey, 0.0, 0.0)
+                } else {
+                    let tt = p.t
+                    p.x = p.sx + (p.tx - p.sx) * tt
+                    p.y = p.sy + (p.ty - p.sy) * tt
+                    p.z = 4.0 * p.arc * tt * (1.0 - tt)
+                }
+            } else {
+                let tgt = find_enemy_idx(st, p.target_id)
+                if tgt >= 0 {
+                    let e = st.enemies[tgt.to_u64()]
+                    p.tx = e.x
+                    p.ty = e.y
+                }
+                let dx = p.tx - p.x
+                let dy = p.ty - p.y
+                let d = std.f64.hypot(dx, dy)
+                let stepd = p.speed * dt
+                if d <= stepd + 8.0 || d < 0.001 {
+                    p.x = p.tx
+                    p.y = p.ty
+                    p.z = 0.0
+                    p.alive = false
+                    let ex = p.x
+                    let ey = p.y
+                    if p.kind == 2 {
+                        aoe_frost(mut st, ex, ey, p.aoe, p.dmg, p.slow_t, p.slow_factor)
+                        emit(mut st, EV_FROST_BURST, std.f64.round(p.aoe).to_i32(), 0, 0, ex, ey, 0.0, 0.0)
+                    } else if tgt >= 0 {
+                        apply_damage(mut st, tgt.to_u64(), p.dmg, 0)
+                    }
+                } else {
+                    let inv = 1.0 / d
+                    p.x += dx * inv * stepd
+                    p.y += dy * inv * stepd
+                    p.z = 0.0
+                    p.t += dt
+                }
+            }
+        }
+        st.projectiles[pi] = p
+        pi += 1
+    }
+    compact_projectiles(mut st)
+
+    // Wave clear check
+    if st.phase == 1 {
+        let qn = st.queue.len()
+        if st.queue_idx >= qn {
+            let any_alive = false
+            let k = 0u64
+            while k < st.enemies.len() {
+                if st.enemies[k].alive {
+                    any_alive = true
+                    break
+                }
+                k += 1
+            }
+            if !any_alive {
+                let bonus = 35 + st.wave * 5
+                st.gold += bonus
+                emit(mut st, EV_WAVE_CLEAR, st.wave, bonus, 0, 0.0, 0.0, 0.0, 0.0)
+                if st.wave >= WAVES {
+                    st.phase = 2
+                    emit(mut st, EV_VICTORY, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                } else {
+                    st.phase = 0
+                }
+            }
+        }
+    }
+}
+
+fn step_state(mut st: GameState, dt_ms: i32) -> i32 {
+    if dt_ms <= 0 {
+        return 0
+    }
+    let clamped = if dt_ms > 100 { 100 } else { dt_ms }
+    st.acc_us += clamped.to_u64() * 1000u64
+    let iter: u64 = 0
+    while st.acc_us >= 16667u64 && iter < 6u64 {
+        st.acc_us -= 16667u64
+        st.time_ms += 17u32
+        tick(mut st, 0.016667)
+        iter += 1
+    }
+    0
+}
+
+// ── Commands ───────────────────────────────────────────────────────────────────────────────────
+
+fn place_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
+    if st.phase == 2 || st.phase == 3 { return -6 }
+    if pad < 0 || kind < 0 || pad.to_u64() >= PAD_N || kind > 3 { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind >= 0 { return -3 }
+    let cost = tower_cost(kind)
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    st.towers[u] = Tower { kind: kind, level: 1, cd: 0.2, angle: -1.5707963, recoil: 0.0, invested: cost }
+    emit(mut st, EV_BUILD, pad, kind, 1, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+
+fn upgrade_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == 3 { return -6 }
+    if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind < 0 { return -2 }
+    if t.level >= 3 { return -5 }
+    let cost = upgrade_cost(t.kind, t.level)
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    t.level += 1
+    t.invested += cost
+    st.towers[u] = t
+    emit(mut st, EV_UPGRADE, pad, t.level, t.kind, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+
+fn sell_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == 3 { return -6 }
+    if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind < 0 { return -2 }
+    let refund = (t.invested * 7) / 10
+    st.gold += refund
+    st.towers[u] = Tower { kind: -1, level: 0, cd: 0.0, angle: 0.0, recoil: 0.0, invested: 0 }
+    emit(mut st, EV_SELL, pad, refund, t.kind, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+
+// ── Snapshot encoder ───────────────────────────────────────────────────────────────────────────
+
+fn count_alive_vec_enemies(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        if st.enemies[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
+fn count_alive_proj(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.projectiles.len() {
+        if st.projectiles[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
+fn put_u32(mut out: [u8], at: u64, v: u32) {
+    std.bytes.store_u32_le_slice(mut out, at, v)
+}
+
+fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
+    let evn = st.events.len()
+    let en = count_alive_vec_enemies(st)
+    let pn = count_alive_proj(st)
+    let header_bytes = 20u64 * 4u64
+    let tower_bytes = PAD_N * 24u64
+    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64
+    if out.len < needed {
+        return -2
+    }
+    st.seq += 1
+    let off = 0u64
+    put_u32(mut out, off, 0x3153475Au32); off += 4u64 // "ZGS1"
+    put_u32(mut out, off, 1u32); off += 4u64
+    put_u32(mut out, off, st.seq); off += 4u64
+    put_u32(mut out, off, st.time_ms); off += 4u64
+    put_u32(mut out, off, st.phase.to_u32()); off += 4u64
+    put_u32(mut out, off, st.wave.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gold.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gate_hp.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gate_max.to_u32()); off += 4u64
+    put_u32(mut out, off, st.kills); off += 4u64
+    put_u32(mut out, off, st.score); off += 4u64
+    put_u32(mut out, off, en.to_u32()); off += 4u64
+    let remaining = if st.queue_idx < st.queue.len() { st.queue.len() - st.queue_idx } else { 0u64 }
+    put_u32(mut out, off, remaining.to_u32()); off += 4u64
+    put_u32(mut out, off, st.queue.len().to_u32()); off += 4u64
+    put_u32(mut out, off, evn.to_u32()); off += 4u64
+    put_u32(mut out, off, pn.to_u32()); off += 4u64
+    put_u32(mut out, off, PAD_N.to_u32()); off += 4u64
+    put_u32(mut out, off, st.wave.to_u32()); off += 4u64 // for wave-complete ratio
+    put_u32(mut out, off, if st.boss_spawned { 1u32 } else { 0u32 }); off += 4u64
+    put_u32(mut out, off, 0u32); off += 4u64
+
+    // Towers (pad order)
+    let ti = 0u64
+    while ti < PAD_N {
+        let t = st.towers[ti]
+        let kk = if t.kind < 0 { 0u32 } else { (t.kind + 1).to_u32() }
+        let stt = tower_stats(if t.kind < 0 { 0 } else { t.kind }, if t.level < 1 { 1 } else { t.level })
+        let cdm = if stt.cd > 0.0 { (clamp_f64(t.cd / stt.cd, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        let recm = if t.recoil > 0.0 { (clamp_f64(t.recoil / 0.26, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        put_u32(mut out, off, kk); off += 4u64
+        put_u32(mut out, off, t.level.to_u32()); off += 4u64
+        put_u32(mut out, off, enc_angle(t.angle)); off += 4u64
+        put_u32(mut out, off, recm); off += 4u64
+        put_u32(mut out, off, cdm); off += 4u64
+        put_u32(mut out, off, t.invested.to_u32()); off += 4u64
+        ti += 1
+    }
+
+    // Events
+    let ei = 0u64
+    while ei < evn {
+        let e = st.events[ei]
+        put_u32(mut out, off, e.kind.to_u32()); off += 4u64
+        put_u32(mut out, off, e.a.to_u32()); off += 4u64
+        put_u32(mut out, off, e.b.to_u32()); off += 4u64
+        put_u32(mut out, off, e.c.to_u32()); off += 4u64
+        put_u32(mut out, off, enc_pos(e.x)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.y)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.z)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.w)); off += 4u64
+        ei += 1
+    }
+
+    // Enemies
+    let i = 0u64
+    while i < st.enemies.len() {
+        let e = st.enemies[i]
+        if e.alive {
+            let flags = 0u32
+            if e.slow_t > 0.0 { flags |= 1u32 }
+            if e.kind == 4 { flags |= 2u32 }
+            if e.flash_t > 0.0 { flags |= 4u32 }
+            put_u32(mut out, off, e.id); off += 4u64
+            put_u32(mut out, off, e.kind.to_u32()); off += 4u64
+            put_u32(mut out, off, flags); off += 4u64
+            put_u32(mut out, off, enc_pos(e.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(e.y)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.hp, 16.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.max_hp, 16.0)); off += 4u64
+            put_u32(mut out, off, enc_angle(e.angle)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.t, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.slow_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.flash_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, e.reward.to_u32()); off += 4u64
+            put_u32(mut out, off, e.gate_dmg.to_u32()); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        i += 1
+    }
+
+    // Projectiles
+    let pi = 0u64
+    while pi < st.projectiles.len() {
+        let p = st.projectiles[pi]
+        if p.alive {
+            put_u32(mut out, off, p.id); off += 4u64
+            put_u32(mut out, off, p.kind.to_u32()); off += 4u64
+            put_u32(mut out, off, p.src_pad.to_u32()); off += 4u64
+            put_u32(mut out, off, enc_pos(p.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.y)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.z, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.tx)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.ty)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.aoe, 32.0)); off += 4u64
+            put_u32(mut out, off, if p.kind == 2 { 1u32 } else { 0u32 }); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        pi += 1
+    }
+
+    st.events.clear()
+    off.to_i32()
+}
+
+// ── Exported C ABI (WebAssembly / native) ──────────────────────────────────────────────────────
+
+@export("zg_version")
+pub fn zg_version() -> u32 {
+    1u32
+}
+
+@export("zg_new")
+pub fn zg_new(seed: u32) -> u64 {
+    let result = std.hot.try_box_new<GameState>(new_state(seed.to_u64()))
+    match result {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("zg_free")
+pub fn zg_free(h: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(h) { 0 } else { -1 }
+}
+
+@export("zg_reset")
+pub fn zg_reset(h: u64, seed: u32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        reset_state(mut st, seed.to_u64())
+        0
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_place")
+pub fn zg_place(h: u64, pad: i32, kind: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        place_tower(mut st, pad, kind)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_upgrade")
+pub fn zg_upgrade(h: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        upgrade_tower(mut st, pad)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_sell")
+pub fn zg_sell(h: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        sell_tower(mut st, pad)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_start_wave")
+pub fn zg_start_wave(h: u64) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        start_wave(mut st)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_step")
+pub fn zg_step(h: u64, dt_ms: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        step_state(mut st, dt_ms)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_snapshot")
+pub fn zg_snapshot(h: u64, mut out: [u8]) -> i32 {
+    let st: GameState = std.hot.box_take<GameState>(h)
+    defer std.hot.box_put<GameState>(h, move st)
+    encode_snapshot(mut st, mut out)
+}
+
+pub fn main() -> u8 {
+    0
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────────────────────────
+
+test "zombies spawn around the perimeter and steer to the castle" {
+    let st = new_state(7u64)
+    let id = spawn_wave_enemy(mut st, 0)
+    assert id != 0u32
+    let e0 = st.enemies[0]
+    let d0 = dist2(e0.x, e0.y, CASTLE_X, CASTLE_Y)
+    assert d0 > 300.0 * 300.0
+    tick(mut st, 0.5)
+    let e1 = st.enemies[0]
+    let d1 = dist2(e1.x, e1.y, CASTLE_X, CASTLE_Y)
+    assert e1.alive
+    assert d1 < d0
+}
+
+test "free-roaming zombie reaches the wall and damages the keep" {
+    let st = new_state(9u64)
+    st.phase = 1
+    st.queue.push(0u8)
+    st.queue_gap.push(0.1)
+    st.spawn_timer = 0.0
+    let steps: u64 = 0
+    while steps < 5000u64 && st.gate_hp == GATE_MAX_HP {
+        tick(mut st, 0.05)
+        steps += 1
+    }
+    assert st.gate_hp < GATE_MAX_HP
+}
+
+test "placing and selling a tower moves gold correctly" {
+    let st = new_state(3u64)
+    let g0 = st.gold
+    assert place_tower(mut st, 0, 0) == 0
+    assert st.gold == g0 - 70
+    assert place_tower(mut st, 0, 1) == -3
+    assert place_tower(mut st, 99, 0) == -1
+    assert upgrade_tower(mut st, 0) == 0
+    assert st.towers[0].level == 2
+    assert sell_tower(mut st, 0) == 0
+    assert st.towers[0].kind == -1
+    assert st.gold > g0 - 70
+}
+
+test "cannot place without gold" {
+    let st = new_state(5u64)
+    st.gold = 10
+    assert place_tower(mut st, 1, 3) == -4
+    assert st.towers[1].kind == -1
+}
+
+test "a wave spawns, fights and clears with towers" {
+    let st = new_state(11u64)
+    st.gold = 100000
+    let p: i32 = 0
+    while p < 12 {
+        assert place_tower(mut st, p, p % 4) == 0
+        p += 1
+    }
+    assert start_wave(mut st) == 0
+    assert st.phase == 1 && st.wave == 1
+    let steps: u64 = 0
+    while steps < 12000u64 && st.phase == 1 {
+        step_state(mut st, 17)
+        steps += 1
+    }
+    assert st.phase == 0
+    assert st.kills >= 8u32
+    assert st.gate_hp > 0
+    assert st.events.len() > 0u64
+}
+
+test "snapshot encodes magic, entities and events" {
+    let st = new_state(9u64)
+    st.gold = 10000
+    assert place_tower(mut st, 0, 0) == 0
+    assert start_wave(mut st) == 0
+    let i: u64 = 0
+    while i < 120u64 {
+        step_state(mut st, 17)
+        i += 1
+    }
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
+    let n = encode_snapshot(mut st, mut out)
+    assert n > 0
+    assert std.bytes.load_u32_le(out, 0u64) == 0x3153475Au32
+    assert std.bytes.load_u32_le(out, 4u64) == 1u32
+    let en = std.bytes.load_u32_le(out, 44u64)
+    assert en > 0u32
+    assert st.events.len() == 0u64
+}
+
+test "defeat happens when the gate falls" {
+    let st = new_state(4u64)
+    st.phase = 1
+    st.queue.push(0u8)
+    st.queue_gap.push(0.1)
+    st.spawn_timer = 0.0
+    st.gate_hp = 5
+    let steps: u64 = 0
+    while steps < 5000u64 && st.phase == 1 {
+        tick(mut st, 0.016667)
+        steps += 1
+    }
+    assert st.phase == 3
+    assert st.gate_hp == 0
+}
+
+test "zombies slide around pads and crypts and hit the wall at its surface" {
+    let st = new_state(21u64)
+    st.phase = 1
+    // walker placed behind outer pad 3 (327, 496), heading straight at the wall behind it
+    let pxi = PAD_X[3u64]
+    let pyi = PAD_Y[3u64]
+    let ux = (pxi - CASTLE_X) / std.f64.hypot(pxi - CASTLE_X, pyi - CASTLE_Y)
+    let uy = (pyi - CASTLE_Y) / std.f64.hypot(pxi - CASTLE_X, pyi - CASTLE_Y)
+    let sx = pxi + ux * 130.0
+    let sy = pyi + uy * 130.0
+    let ga = std.f64.atan2(-uy, -ux)
+    let gr = wall_contact_radius(ga)
+    let gx = CASTLE_X + std.f64.cos(ga) * gr
+    let gy = CASTLE_Y + std.f64.sin(ga) * gr
+    let pad_id = spawn_enemy_at(mut st, 0, sx, sy, gx, gy, 1.0, 3.0)
+    assert pad_id != 0u32
+    // walker placed behind crypt 0, heading straight at the castle
+    let cx = CRYPT_X[0u64]
+    let cy = CRYPT_Y[0u64]
+    let cdx = cx - CASTLE_X
+    let cdy = cy - CASTLE_Y
+    let cdl = std.f64.hypot(cdx, cdy)
+    let cux = cdx / cdl
+    let cuy = cdy / cdl
+    let csx = cx + cux * 120.0
+    let csy = cy + cuy * 120.0
+    let cga = std.f64.atan2(-cuy, -cux)
+    let cgr = wall_contact_radius(cga)
+    let cgx = CASTLE_X + std.f64.cos(cga) * cgr
+    let cgy = CASTLE_Y + std.f64.sin(cga) * cgr
+    let crypt_id = spawn_enemy_at(mut st, 0, csx, csy, cgx, cgy, 1.0, 3.0)
+    assert crypt_id != 0u32
+    st.gate_hp = 100000
+    let steps = 0u64
+    let pad_done = false
+    let crypt_done = false
+    let pad_min2 = 1.0e18
+    let crypt_min2 = 1.0e18
+    while steps < 4000u64 && !(pad_done && crypt_done) {
+        tick(mut st, 0.05)
+        steps += 1
+        let i = 0u64
+        while i < st.enemies.len() {
+            let e = st.enemies[i]
+            if e.id == pad_id {
+                let d2 = dist2(e.x, e.y, pxi, pyi)
+                if d2 < pad_min2 { pad_min2 = d2 }
+                if !e.alive { pad_done = true }
+            }
+            if e.id == crypt_id {
+                let d2 = dist2(e.x, e.y, cx, cy)
+                if d2 < crypt_min2 { crypt_min2 = d2 }
+                if !e.alive { crypt_done = true }
+            }
+            i += 1
+        }
+    }
+    assert pad_done && crypt_done
+    assert pad_min2 >= (PAD_KEEP - 4.0) * (PAD_KEEP - 4.0)
+    assert crypt_min2 >= (CRYPT_KEEP - 4.0) * (CRYPT_KEEP - 4.0)
+    // the damage event must fire on the wall/gate surface, not in mid air
+    let hit_ok = false
+    let ei = 0u64
+    while ei < st.events.len() {
+        let ev = st.events[ei]
+        if ev.kind == EV_GATE_HIT {
+            let hr = std.f64.hypot(ev.z - CASTLE_X, ev.w - CASTLE_Y)
+            let ha = std.f64.atan2(ev.w - CASTLE_Y, ev.z - CASTLE_X)
+            let wr = wall_contact_radius(ha)
+            if hr <= wr + 1.0 && hr >= WALL_FACE - 2.0 { hit_ok = true }
+        }
+        ei += 1
+    }
+    assert hit_ok
+}
