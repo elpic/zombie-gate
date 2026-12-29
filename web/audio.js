@@ -112,6 +112,10 @@ export class Audio {
       case 'hit':
         this.noise(0.06, 'bandpass', 900, 0.12, 500, 1.2);
         break;
+      case 'scream':
+        this.tone(640 + Math.random() * 220, 0.24, 'sawtooth', 0.05, 1150 + Math.random() * 260);
+        this.noise(0.18, 'bandpass', 1600, 0.055, 2700, 2.2);
+        break;
       case 'die':
         this.noise(0.22, 'lowpass', 420, 0.2, 130);
         this.tone(150 + Math.random() * 60, 0.2, 'sawtooth', 0.06, 60);

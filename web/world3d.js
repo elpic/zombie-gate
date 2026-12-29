@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS } from './config.js';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP } from './config.js';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
 export const wx = (x) => (x - CASTLE.x) * S;
@@ -41,6 +41,14 @@ function simDistToPads(x, y) {
 }
 function simDistToCastle(x, y) {
   return Math.hypot(x - CASTLE.x, y - CASTLE.y);
+}
+function simDistToCamp(x, y) {
+  return Math.hypot(CIVILIAN_CAMP.x - x, CIVILIAN_CAMP.y - y);
+}
+function simDistToBraziers(x, y) {
+  let m = 1e9;
+  for (const f of FLAMES) if (f.kind === 'brazier') m = Math.min(m, Math.hypot(f.x - x, f.y - y));
+  return m;
 }
 
 // ── Assets / materials ───────────────────────────────────────────────────────────────────────
@@ -645,6 +653,8 @@ export function buildTerrain(mats) {
     if (simDistToRoads(x, y) < laneMin) return false;
     if (simDistToPads(x, y) < padMin) return false;
     if (simDistToCastle(x, y) < 244) return false;
+    if (simDistToCamp(x, y) < 50) return false;
+    if (simDistToBraziers(x, y) < 32) return false;
     for (const o of occupied) if (Math.hypot(o[0] - x, o[1] - y) < spacing) return false;
     return true;
   };
@@ -746,6 +756,7 @@ export function buildTerrain(mats) {
   for (let i = 0; i < 170; i++) {
     const x = 20 + rng() * 1240, y = 24 + rng() * 620;
     if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 236 || simDistToPads(x, y) < 48) continue;
+    if (simDistToCamp(x, y) < 42 || simDistToBraziers(x, y) < 26) continue;
     const s = mesh(scrubGeo, scrubMat, wx(x), 0.5, wz(y), false, false);
     s.scale.set(0.7 + rng() * 0.9, 0.6 + rng() * 1.1, 0.7 + rng() * 0.9);
     s.rotation.y = rng() * 3;
@@ -1376,7 +1387,7 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
   const loader = new GLTFLoader();
   const files = {
     man: 'zombie_man.glb', woman: 'zombie_woman.glb', worker: 'zombie_worker.glb',
-    crawler: 'zombie_crawler.glb', knight: 'undead_knight.glb',
+    runner: 'runner_woman.glb', knight: 'undead_knight.glb',
     peasant: 'medieval_peasant.glb', monk: 'medieval_monk.glb', guard: 'medieval_guard.glb', shepherd: 'shepherd.glb',
   };
   const raw = await Promise.all(Object.entries(files).map(async ([key, file]) => [key, await loader.loadAsync(base + file)]));
@@ -1401,12 +1412,17 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
   out.guard = { geo: stripGuardPlate(out.guard.geo), mat: out.guard.mat };
   out.brute = { geo: deformBruteGeometry(out.man.geo), mat: out.man.mat };
   out.bloater = { geo: deformBloaterGeometry(out.worker.geo), mat: out.worker.mat };
-  out.sprinter = { geo: out.woman.geo, mat: out.woman.mat };
   for (const key of ['peasant', 'monk', 'guard', 'shepherd']) {
     const zm = out[key].mat.clone();
     zm.map = gradeUndeadTexture(out[key].mat.map.image, key.charCodeAt(0) + key.length * 17);
     zm.color.setHex(0xffffff);
     out[key + '_z'] = { geo: out[key].geo, mat: zm };
+  }
+  {
+    const rm = out.runner.mat.clone();
+    rm.map = gradeUndeadTexture(out.runner.mat.map.image, 91);
+    rm.color.setHex(0xffffff);
+    out.runner = { geo: out.runner.geo, mat: rm };
   }
   out.fallen = { geo: out.guard.geo, mat: out.guard_z.mat };
   for (const key of Object.keys(out)) {
@@ -1423,9 +1439,10 @@ function installWalkShader(mat, walkU) {
   mat.customProgramCacheKey = () => 'zg-walk-v1';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, walkU);
+    if (!shader.uniforms.uPanic) shader.uniforms.uPanic = { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
 uniform float uWalkPhase; uniform float uWalkAmp; uniform float uStride; uniform float uArmSwing; uniform float uKnee;
-uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl;
+uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl; uniform float uPanic;
 mat3 zgRX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 `);
     shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
@@ -1492,18 +1509,19 @@ vec3 zgNrm = objectNormal;
     float aTmp = smoothstep(uArmX - 0.03, uArmX + 0.05, abs(position.x)) * smoothstep(-0.62, -0.45, position.y) * (1.0 - smoothstep(uArmY + 0.55, uArmY + 0.75, position.y));
     float sideT = smoothstep(-uSide, uSide, position.x);
     float aa = sin(uWalkPhase) * uArmSwing * uWalkAmp * (uLimp > 0.5 ? 0.7 : 1.0);
+    float armsUp = uPanic * (2.15 + 0.22 * sin(uWalkPhase * 2.0));
     if (aTmp > 0.001) {
       float wl = (1.0 - sideT) * aTmp;
       if (wl > 0.001) {
         vec3 ap = vec3(-uArmX, uArmY, 0.0);
-        zgPos = mix(zgPos, ap + zgRX(aa) * (zgPos - ap), wl);
-        zgNrm = normalize(mix(zgNrm, zgRX(aa) * zgNrm, wl));
+        zgPos = mix(zgPos, ap + zgRX(aa - armsUp) * (zgPos - ap), wl);
+        zgNrm = normalize(mix(zgNrm, zgRX(aa - armsUp) * zgNrm, wl));
       }
       float wr = sideT * aTmp;
       if (wr > 0.001) {
         vec3 ap = vec3(uArmX, uArmY, 0.0);
-        zgPos = mix(zgPos, ap + zgRX(-aa) * (zgPos - ap), wr);
-        zgNrm = normalize(mix(zgNrm, zgRX(-aa) * zgNrm, wr));
+        zgPos = mix(zgPos, ap + zgRX(-aa - armsUp) * (zgPos - ap), wr);
+        zgNrm = normalize(mix(zgNrm, zgRX(-aa - armsUp) * zgNrm, wr));
       }
     }
   }
@@ -1513,16 +1531,16 @@ vec3 zgNrm = objectNormal;
   };
 }
 
-const ZOMBIE_HEIGHTS = [6.2, 5.8, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
-const ZOMBIE_KEYS = ['man', 'crawler', 'brute', 'bloater', 'knight', 'sprinter', 'peasant', 'fallen'];
+const ZOMBIE_HEIGHTS = [6.2, 6.0, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
+const ZOMBIE_KEYS = ['man', 'woman', 'brute', 'bloater', 'knight', 'runner', 'peasant', 'fallen'];
 const TURNED_KEYS = ['peasant', 'monk', 'guard', 'shepherd'];
 const TURNED_KEYS_Z = ['peasant_z', 'monk_z', 'guard_z', 'shepherd_z'];
 const ZOMBIE_FREQ = [0.28, 0.26, 0.289, 0.308, 0.322, 0.23, 0.31, 0.278];
 const ZOMBIE_TINTS = {
   man: [0xffffff, 0xf2f0e8, 0xe9ece0, 0xf0e6dc],
   worker: [0xffffff, 0xeef0e6, 0xe8e0d8],
-  sprinter: [0xe4edf1, 0xd6e1e7, 0xecdfe0],
-  crawler: [0xf2eee4, 0xe6eae0],
+  woman: [0xf2f2ec, 0xe6e9e2, 0xf6efe8],
+  runner: [0xffffff, 0xeff1e9, 0xe4e7dc],
   brute: [0xdcc8be],
   bloater: [0xc4cfb4],
   knight: [0xffffff],
@@ -1536,8 +1554,8 @@ const ZOMBIE_TRAIT_TINTS = [0x8f9c8a, 0xffffff, 0xf2d8cc]; // slow, normal, fast
 const ZOMBIE_ANIM = {
   man: { stride: 0.5, armSwing: 0.36, knee: 0.62, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.2, side: 0.05 },
   worker: { stride: 0.5, armSwing: 0.3, knee: 0.58, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.22, side: 0.05 },
-  sprinter: { stride: 0.62, armSwing: 0.5, knee: 0.5, legY: -0.05, kneeY: -0.45, armY: 0.4, armX: 0.22, side: 0.06 },
-  crawler: { stride: 0, armSwing: 0, knee: 0, legY: -0.1, kneeY: -0.4, armY: 0.1, armX: 0.25, side: 0.06, crawl: 1 },
+  woman: { stride: 0.55, armSwing: 0.42, knee: 0.45, legY: -0.05, kneeY: -0.45, armY: 0.4, armX: 0.22, side: 0.06 },
+  runner: { stride: 0.62, armSwing: 0.5, knee: 0.52, legY: -0.03, kneeY: -0.47, armY: 0.41, armX: 0.22, side: 0.055 },
   knight: { stride: 0.32, armSwing: 0.1, knee: 0.42, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.22, side: 0.05 },
   brute: { stride: 0.42, armSwing: 0.26, knee: 0.55, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.25, side: 0.06 },
   bloater: { stride: 0.42, armSwing: 0.24, knee: 0.4, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.25, side: 0.05 },
@@ -1549,7 +1567,7 @@ const ZOMBIE_ANIM = {
 };
 const GAITS = [
   { roll: 0.05, r3: 0.028, pitch: 0.08, p2: 0.024, p3: 0.016, yaw: 0.05, yr: 0.5, yp: 0.4 },   // shambler
-  { roll: 0.085, r3: 0.04, pitch: 0.03, p2: 0.024, p3: 0.0, yaw: 0.1, yr: 0.5, yp: 0.0 },      // crawler
+  { roll: 0.06, r3: 0.03, pitch: 0.11, p2: 0.026, p3: 0.0, yaw: 0.055, yr: 0.5, yp: 0.2 },      // runner
   { roll: 0.045, r3: 0.02, pitch: 0.07, p2: 0.026, p3: 0.0, yaw: 0.045, yr: 0.45, yp: 0.0 },   // brute
   { roll: 0.07, r3: 0.03, pitch: 0.05, p2: 0.024, p3: 0.0, yaw: 0.06, yr: 0.5, yp: 1.0 },      // bloater
   { roll: 0.035, r3: 0.018, pitch: 0.045, p2: 0.022, p3: 0.0, yaw: 0.04, yr: 0.4, yp: 0.0 },   // knight
@@ -1654,6 +1672,7 @@ function createCivilianModel(variant, seed, mats) {
     uWalkPhase: { value: 0 }, uWalkAmp: { value: 1 }, uStride: { value: P.stride }, uArmSwing: { value: P.armSwing },
     uKnee: { value: P.knee }, uLegY: { value: P.legY }, uKneeY: { value: P.kneeY }, uArmY: { value: P.armY },
     uArmX: { value: P.armX }, uSide: { value: P.side }, uLimp: { value: 0 }, uCrawl: { value: 0 },
+    uPanic: { value: 0 },
   };
   installWalkShader(mat, walkU);
   const root = new THREE.Group();
@@ -1680,26 +1699,42 @@ function updateCivilianModel(m, c, time) {
     // infected: shiver and stoop while the fever takes hold
     const k = c.infectMax > 0 ? Math.min(1, Math.max(0, 1 - c.infectT / c.infectMax)) : 1;
     m.walkU.uWalkPhase.value = m.phase;
+    m.walkU.uWalkAmp.value = 1;
+    m.walkU.uPanic.value = 0;
     m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, k * 0.85);
     m.visual.position.y = 0;
     m.visual.rotation.set(0.08 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
   } else if (c.state === 1) {
-    // fleeing / walking back to the fire
-    const ph = c.t * 0.29 + m.seedPhase * 0.3;
+    // panic run: arms thrown up, longer flailing stride
+    const ph = c.t * 0.27 + m.seedPhase * 0.3;
     m.phase = ph;
     m.walkU.uWalkPhase.value = ph;
+    m.walkU.uWalkAmp.value = 1.28;
+    m.walkU.uPanic.value = 1;
     m.mat.color.copy(m.baseColor);
     const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
-    const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
+    const drop = m.legLenWorld * (1 - Math.cos(P.stride * 1.28 * Math.abs(sw))) * 0.94;
     m.visual.position.y = -drop;
-    m.visual.rotation.set(0.05 + s2 * 0.02, 0, sw * 0.04);
-  } else {
-    // idle by the fire
+    m.visual.rotation.set(0.12 + s2 * 0.03, 0, sw * 0.055);
+  } else if (c.role === 2) {
+    // asleep by the fire: lying on his back, breathing slowly
     m.walkU.uWalkPhase.value = 0.0;
+    m.walkU.uWalkAmp.value = 1;
+    m.walkU.uPanic.value = 0;
+    m.phase = 0.0;
+    m.mat.color.copy(m.baseColor);
+    m.visual.position.y = 0.34;
+    m.visual.rotation.set(-1.42 + Math.sin(time * 1.1 + m.seedPhase) * 0.018, 0, 0.06);
+  } else {
+    // idle by the fire / lookout scanning the dark
+    m.walkU.uWalkPhase.value = 0.0;
+    m.walkU.uWalkAmp.value = 1;
+    m.walkU.uPanic.value = 0;
     m.phase = 0.0;
     m.mat.color.copy(m.baseColor);
     m.visual.position.y = 0;
-    m.visual.rotation.set(Math.sin(time * 0.8 + m.seedPhase) * 0.012, Math.sin(time * 0.5 + m.seedPhase * 2) * 0.08, Math.sin(time * 0.7 + m.seedPhase) * 0.014);
+    const scan = c.role === 1 ? Math.sin(time * 0.7 + m.seedPhase) * 0.22 : Math.sin(time * 0.5 + m.seedPhase * 2) * 0.08;
+    m.visual.rotation.set(Math.sin(time * 0.8 + m.seedPhase) * 0.012, scan, Math.sin(time * 0.7 + m.seedPhase) * 0.014);
   }
 }
 

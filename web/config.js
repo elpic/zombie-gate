@@ -130,7 +130,7 @@ export function towerStats(kind, level) {
 
 export const ENEMIES = [
   { key: 'walker', name: 'Shambler', label: 'Shambler' },
-  { key: 'crawler', name: 'Crawler', label: 'Crawler' },
+  { key: 'runner', name: 'Runner', label: 'Runner' },
   { key: 'brute', name: 'Brute', label: 'Brute' },
   { key: 'bloater', name: 'Bloater', label: 'Bloater' },
   { key: 'boss', name: 'Gatebreaker', label: 'Gatebreaker' },
@@ -139,10 +139,8 @@ export const ENEMIES = [
   { key: 'fallen', name: 'Fallen Guard', label: 'Fallen Guard' },
 ];
 
-// Outer campfires where villagers gather (sim px; mirrors CIV_FIRE_X/CIV_FIRE_Y in the Blood core).
-export const CIVILIAN_FIRES = [
-  { x: 236, y: 556 }, { x: 1044, y: 556 }, { x: 242, y: 138 }, { x: 1036, y: 132 },
-];
+// Campfire where all twelve villagers gather (sim px; mirrors CIV_FIRE_X/CIV_FIRE_Y in the Blood core).
+export const CIVILIAN_CAMP = { x: 236, y: 556 };
 
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).
 export const CASTLE_TOWERS = Array.from({ length: 8 }, (_, k) => {
@@ -158,9 +156,9 @@ export const FLAMES = [
   ...CASTLE_TOWERS.map((tw, i) => ({
     x: tw.flameX, y: tw.flameY, z: 48, r: 235, i: 1.4, kind: 'castle', idx: i,
   })),
-  { x: 236, y: 556, z: 48, r: 245, i: 1.75, kind: 'brazier' },
-  { x: 1044, y: 556, z: 48, r: 245, i: 1.75, kind: 'brazier' },
-  { x: 242, y: 138, z: 48, r: 240, i: 1.7, kind: 'brazier' },
+  { x: 236, y: 556, z: 48, r: 245, i: 1.8, kind: 'brazier' },   // survivors' camp fire
+  { x: 1130, y: 600, z: 48, r: 245, i: 1.75, kind: 'brazier' },
+  { x: 330, y: 180, z: 48, r: 240, i: 1.7, kind: 'brazier' },
   { x: 1036, y: 132, z: 48, r: 240, i: 1.7, kind: 'brazier' },
 ];
 // Cold green spirit lights in the outer graveyard.

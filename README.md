@@ -45,10 +45,10 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 ### Enemies
 
 - **Shambler** — walker in a torn coat or stained shirt; steady, cheap, appears from wave 1.
-- **Crawler** — fast scuttling ghoul on all fours (wave 2+).
+- **Runner** — fast walker in a torn grey dress with reaching arms; runs with a normal stride (wave 2+).
 - **Brute** — broad, heavy undead that soaks damage (wave 3+).
 - **Bloater** — plague-swollen corpse that bursts into toxic gas and splits into two walkers (wave 4+).
-- **Sprinter** — pale, fast runner in a torn dress with a long sprinting stride (wave 3+).
+- **Sprinter** — pale, lean undead sprinter with a long leaning stride (wave 3+).
 - **Turned** — a freshly infected villager (peasant, monk, guard or shepherd) that rises after
   being bitten; also shambles in from wave 4+.
 - **Fallen Guard** — armoured undead town guard with 25% damage resistance (wave 5+).
@@ -60,13 +60,22 @@ longer, leaning stride). The walk-cycle cadence is driven by distance travelled 
 faster and slower zombies genuinely step faster or slower (and Frost Spire slows both movement
 and stride).
 
-### Villagers & campfires
+### Villagers & campfire
 
-Twelve villagers (three at each of the four outer braziers) warm themselves at the campfires
-outside the castle. When zombies come near they flee, leashed close to their fire; if a zombie
-gets within bite range they are **bitten**, shiver for ~3 seconds while the infection bar fills,
-then turn into a **Turned** walker that joins the horde. Fresh survivors gather at each new wave
-while slots are empty. Pan/zoom over to the fires to watch (or lose) them.
+All twelve villagers gather in one tight ring around the **south-west campfire** (the other three
+outer braziers are just watch-fires). Most warm their hands, one stands on the outer ring as a
+**lookout** scanning the dark, and one lies **asleep** by the embers (with `z z` above him).
+
+- When a zombie comes near, the lookout spots it from 95 px and shouts: the whole awake camp
+  **freaks out**, throws their arms up and sprints away in a weaving panic run, leashed close to
+  the fire. Floating `AAAH!`/`HELP!` text, exclamation marks and a scream synth sell the panic.
+- A villager who is bitten shivers through a 3-second infection countdown (bar above head) and
+  turns into a **Turned** walker that joins the horde.
+- The sleeper only wakes when the dead are almost on top of him (24 px) or a neighbour is bitten —
+  he is usually the first to go.
+- Fresh survivors refill empty spots at each new wave.
+- Terrain scatter keeps clear of the camp and braziers, and the two braziers that used to sit
+  right next to the mausoleums were moved to open ground.
 
 ## Architecture
 
@@ -122,15 +131,16 @@ horizon and change every restart.
   pennant; iron bombard on a wheeled carriage with recoiling barrel and muzzle flash; crystal
   Frost Spire cluster with orbiting shards; copper/iron Storm Coil with glowing orb and arcs.
   Models scale/pop on build, recoil, and pulse with level.
-- **Zombies** — realistic textured CC0 characters loaded from GLB (Mint free library):
-  realistic zombie man, zombie woman, office worker (display plinth stripped), crawling ghoul
-  and an armoured undead knight for Gatebreaker. Brutes are a vertex-bulked walker; Bloaters
-  are a vertex-swollen worker in a stretched shirt. A vertex-shader walk cycle (custom
-  `onBeforeCompile` injection) swings legs with knee bend, shoulders/arms, dresses and cloak
-  hems, while per-instance phase, limp, body rock, pitch and a foot-planted bob give each
-  walker its own gait. Crawlers paddle their arms in a scuttling lurch. Textures are
-  downscaled at load (1024 albedo, 512 normal/metal-rough) and shared per template; every
-  zombie casts and receives real shadows.
+- **Characters** — realistic textured CC0 GLBs (Mint free library): zombie man, zombie woman
+  (Runner), office worker (plinth stripped), graded realistic woman (Sprinter), armoured
+  undead knight (Gatebreaker), plus medieval peasant/monk/guard/shepherd villagers with
+  undead-graded textures for Turned and Fallen Guard. Brutes are a vertex-bulked walker;
+  Bloaters are a vertex-swollen worker in a stretched shirt. A vertex-shader walk cycle
+  (`onBeforeCompile`) swings legs with knee bend, shoulders/arms, dresses/cloaks, and raises
+  arms overhead for panicking villagers (`uPanic`), while distance-driven phase, limp, trait
+  tint/lean/stride and a foot-planted bob give every walker its own gait. Textures are
+  downscaled at load (1024 albedo, 512 normal/metal-rough) and shared per template; everyone
+  casts and receives real shadows.
 - **Effects** — GPU point particle pools (additive fire/sparks/embers/ash/fireflies and textured
   smoke/toxic miasma), expanding ring shockwaves, jagged additive lightning cylinders, pooled
   blood/toxic/scorch ground decals, and a final ShaderPass with filmic contrast, teal-shadow /

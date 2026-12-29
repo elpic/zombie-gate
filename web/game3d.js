@@ -28,6 +28,7 @@ let waveCleared = false;
 let texts = [];
 let nextFxSeed = 1;
 let civTurnToastAt = -10;
+let lastScreamAt = -10;
 const heldKeys = new Set();
 let dragPan = null;
 let touchPan = null;
@@ -35,7 +36,7 @@ let touchPan = null;
 const EV = {
   SHOT: 1, HIT: 2, DIE: 3, EXPLOSION: 4, GATE_HIT: 5, WAVE_START: 6, WAVE_CLEAR: 7,
   BUILD: 8, UPGRADE: 9, SELL: 10, LIGHTNING: 11, SPLIT: 12, VICTORY: 13, DEFEAT: 14,
-  FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18,
+  FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18, PANIC: 19,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
 
@@ -169,7 +170,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       t: u[o + 5] / 32,
@@ -275,6 +276,15 @@ function handleEvent(ev) {
       }
       break;
     }
+    case EV.PANIC: {
+      audio.play('scream');
+      if (realTime - lastScreamAt > 0.32) {
+        lastScreamAt = realTime;
+        const phrase = ['AAAH!', 'HELP!', 'RUN!', 'NO!', 'GET AWAY!'][Math.floor(fxRand() * 5)];
+        addText(ev.x, ev.y, 7.4, phrase, '#ffe3a8', 11.5, 0.95);
+      }
+      break;
+    }
     case EV.INFECT: {
       world.eventInfect(ev);
       audio.play('hit');
@@ -317,7 +327,7 @@ function handleEvent(ev) {
       const w = ev.a;
       waveCleared = false;
       const subs = {
-        1: 'The graveyard stirs', 2: 'Crawlers in the mist', 3: 'Sprinters on the wind',
+        1: 'The graveyard stirs', 2: 'Runners in the mist', 3: 'Sprinters on the wind',
         4: 'The villagers are turning', 5: 'Brutes and fallen guards', 6: 'The horde grows',
         7: 'No quarter', 8: 'They are everywhere', 9: 'One last breath', 10: 'The Gatebreaker comes',
       };
@@ -548,7 +558,7 @@ function drawOverlay(time) {
   if (!started || !world) return;
 
   // enemy health bars
-  const hs = [6.2, 5.8, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
+  const hs = [6.2, 6.0, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
   for (const e of state.enemies) {
     if (e.hp >= e.maxHp - 0.01 && e.kind !== 4) continue;
     const hWorld = (hs[e.kind] || 6) * 1.02 + 1.13;
@@ -575,23 +585,43 @@ function drawOverlay(time) {
     ctx.restore();
   }
 
-  // infected villager countdown bars
+  // villager state cues: infected countdown bars, panic exclamations, sleeping z z
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   for (const c of state.civilians || []) {
-    if (c.state !== 2) continue;
-    const p = world.project(c.x, c.y, 6.75);
-    if (!p.visible) continue;
-    const bw = 24, bh = 3;
-    const bx = p.x - bw / 2, by = p.y;
-    const ratio = Math.max(0, Math.min(1, 1 - c.infectT / Math.max(0.01, c.infectMax)));
-    ctx.save();
-    ctx.fillStyle = 'rgba(4,5,8,0.78)';
-    rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.fill();
-    const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-    grad.addColorStop(0, '#6d8f3a'); grad.addColorStop(0.6, '#c9b24a'); grad.addColorStop(1, '#e04a2a');
-    ctx.fillStyle = grad;
-    rr(ctx, bx, by, Math.max(1, bw * ratio), bh, 1.5); ctx.fill();
-    ctx.restore();
+    if (c.state === 2) {
+      const p = world.project(c.x, c.y, 6.75);
+      if (!p.visible) continue;
+      const bw = 24, bh = 3;
+      const bx = p.x - bw / 2, by = p.y;
+      const ratio = Math.max(0, Math.min(1, 1 - c.infectT / Math.max(0.01, c.infectMax)));
+      ctx.fillStyle = 'rgba(4,5,8,0.78)';
+      rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.fill();
+      const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+      grad.addColorStop(0, '#6d8f3a'); grad.addColorStop(0.6, '#c9b24a'); grad.addColorStop(1, '#e04a2a');
+      ctx.fillStyle = grad;
+      rr(ctx, bx, by, Math.max(1, bw * ratio), bh, 1.5); ctx.fill();
+    } else if (c.state === 1) {
+      const p = world.project(c.x, c.y, 7.4);
+      if (!p.visible) continue;
+      ctx.font = '800 15px "Avenir Next", system-ui, sans-serif';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText('!', p.x, p.y);
+      ctx.fillStyle = '#ffd27a';
+      ctx.fillText('!', p.x, p.y);
+    } else if (c.role === 2) {
+      const p = world.project(c.x, c.y, 2.3);
+      if (!p.visible) continue;
+      const bob = Math.sin(time * 1.4 + c.id) * 2;
+      ctx.font = '600 11px "Avenir Next", system-ui, sans-serif';
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = '#b9cdf0';
+      ctx.fillText('z z', p.x + 6, p.y - 4 + bob);
+      ctx.globalAlpha = 1;
+    }
   }
+  ctx.restore();
 
   // floating combat text
   ctx.save();
