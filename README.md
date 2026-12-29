@@ -60,6 +60,12 @@ states:
    fallen leaves, blocks and splinters piled outside. Zombies funnel through the middle of the
    breach and head for the keep.
 
+Zombies claw at the walls in full view: attackers turn to face the masonry and rake their arms
+forward in an alternating overhead claw with a lunging body sway, lit by a brief warm/cool impact
+flash. Every landed blow jolts the whole segment outward, throws splinters or stone chips and
+glowing dust above the wall line, pops a small damage number over the rampart and plays a
+wooden thud or stone clack.
+
 Brutes, Fallen Guards and the Gatebreaker smash masonry fastest (18–30 damage per hit vs 4–6 for
 walkers/runners). The moment anything gets **inside** the walls, every tower — even one far across
 the valley — switches to shoot the intruders at the keep.

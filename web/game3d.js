@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
 import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=2';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +30,7 @@ let nextFxSeed = 1;
 let civTurnToastAt = -10;
 let lastScreamAt = -10;
 let lastWallSfxAt = 0;
+let lastWallNumAt = 0;
 const heldKeys = new Set();
 let dragPan = null;
 let touchPan = null;
@@ -108,7 +109,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=7').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=8').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -294,6 +295,10 @@ function handleEvent(ev) {
       if (realTime - lastWallSfxAt > 0.07) {
         lastWallSfxAt = realTime;
         audio.play(ev.c === 0 ? 'thud' : 'stoneHit');
+      }
+      if (realTime - lastWallNumAt > 0.16) {
+        lastWallNumAt = realTime;
+        addText(ev.x, ev.y, 12.6, '-' + Math.round(ev.b / 10), ev.c === 0 ? '#ffd9a0' : '#dfe6f5', 12.5, 0.8);
       }
       break;
     }
@@ -901,7 +906,7 @@ function frame(ts) {
   world.syncZombies(state, realTime, fxDt);
   world.syncCivilians(state, realTime, fxDt);
   world.syncProjectiles(state, realTime, fxDt);
-  world.syncWalls(state.walls);
+  world.syncWalls(state.walls, fxDt);
   world.update(dt, fxDt, realTime, state);
   world.render();
   drawOverlay(realTime);

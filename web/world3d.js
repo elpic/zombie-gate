@@ -1155,7 +1155,7 @@ function buildWallSegment(mats, segIdx, kind) {
     seg.add(merged);
     states.push(merged);
   }
-  return { seg, states, kind, a0, state: 0 };
+  return { seg, states, kind, a0, state: 0, hitT: 0, jiggling: false };
 }
 
 export function buildCastle(mats) {
@@ -1706,9 +1706,10 @@ function installWalkShader(mat, walkU) {
     Object.assign(shader.uniforms, walkU);
     if (!shader.uniforms.uPanic) shader.uniforms.uPanic = { value: 0 };
     if (!shader.uniforms.uSit) shader.uniforms.uSit = { value: 0 };
+    if (!shader.uniforms.uAttack) shader.uniforms.uAttack = { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
 uniform float uWalkPhase; uniform float uWalkAmp; uniform float uStride; uniform float uArmSwing; uniform float uKnee;
-uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl; uniform float uPanic; uniform float uSit;
+uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl; uniform float uPanic; uniform float uSit; uniform float uAttack;
 mat3 zgRX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 `);
     shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
@@ -1716,7 +1717,7 @@ vec3 zgPos = position;
 vec3 zgNrm = objectNormal;
 {
   float sw = sin(uWalkPhase);
-  float stride = uStride * uWalkAmp;
+  float stride = uStride * uWalkAmp * (1.0 - 0.82 * uAttack);
   if (uCrawl > 0.5) {
     // crawling ghoul: arms paddle forward alternately while the body lurches
     float sideT = smoothstep(-0.06, 0.06, position.x);
@@ -1799,8 +1800,8 @@ vec3 zgNrm = objectNormal;
   if (uArmSwing > 0.0001) {
     float aTmp = smoothstep(uArmX - 0.03, uArmX + 0.05, abs(position.x)) * smoothstep(-0.62, -0.45, position.y) * (1.0 - smoothstep(uArmY + 0.55, uArmY + 0.75, position.y));
     float sideT = smoothstep(-uSide, uSide, position.x);
-    float aa = sin(uWalkPhase) * uArmSwing * uWalkAmp * (uLimp > 0.5 ? 0.7 : 1.0);
-    float armsUp = uPanic * (2.15 + 0.22 * sin(uWalkPhase * 2.0));
+    float aa = sin(uWalkPhase) * uArmSwing * uWalkAmp * (uLimp > 0.5 ? 0.7 : 1.0) * (1.0 + 2.4 * uAttack);
+    float armsUp = uPanic * (2.15 + 0.22 * sin(uWalkPhase * 2.0)) + uAttack * 1.5;
     if (aTmp > 0.001) {
       float wl = (1.0 - sideT) * aTmp;
       if (wl > 0.001) {
@@ -1898,6 +1899,7 @@ export function createZombieModel(kind, seed, mats, variant = 0, trait = 1) {
     uSide: { value: P.side },
     uLimp: { value: limp ? 1 : 0 },
     uCrawl: { value: P.crawl ? 1 : 0 },
+    uAttack: { value: 0 },
   };
   installWalkShader(mat, walkU);
 
@@ -1934,8 +1936,23 @@ export function createZombieModel(kind, seed, mats, variant = 0, trait = 1) {
       const ampBack = limp ? (sw > 0 ? 1.08 : 0.62) : 1.0;
       drop = legLenWorld * (1 - Math.cos(P.stride * ampBack * Math.abs(sw))) * 0.96;
     }
+    // clawing at a wall / the keep: arms rake forward alternately, body lunges rhythmically
+    const atk = opts.attack || 0;
+    walkU.uAttack.value = atk;
+    if (atk > 0.001) {
+      mat.emissive.setHex(0x5a2c12);
+      mat.emissiveIntensity = atk * 0.85;
+    } else if (mat.emissiveIntensity > 0) {
+      mat.emissiveIntensity = 0;
+    }
+    const claw = Math.sin(c);
     visual.position.y = -drop;
-    visual.rotation.set(pitch, yaw, roll);
+    visual.position.z = atk * (0.22 + 0.16 * claw);
+    visual.rotation.set(
+      pitch * (1 - atk) + atk * (0.17 + 0.075 * Math.sin(c * 2.0 + 0.4)),
+      yaw * (1 - atk) + atk * 0.12 * claw,
+      roll * (1 - atk) + atk * 0.055 * Math.sin(c * 2.0)
+    );
   }
 
   return { root, parts, update, kind, H };
@@ -2834,10 +2851,20 @@ export class World3D {
     this.fireLightFlash(ev.x, ev.y, 4, 0x6fc8ff, 70, 0.24);
   }
 
-  syncWalls(wallSegs) {
+  syncWalls(wallSegs, dt = 0.016) {
     if (!wallSegs || !this.wallSegs) return;
     for (let i = 0; i < this.wallSegs.length && i < wallSegs.length; i++) {
       const rec = this.wallSegs[i];
+      // brief radial jolt when struck
+      if (rec.hitT > 0) {
+        rec.hitT = Math.max(0, rec.hitT - dt);
+        const k = rec.hitT / 0.22;
+        const push = Math.sin(k * 38.0) * 0.16 * k;
+        rec.seg.position.set(Math.cos(rec.a0) * (WALL_R + push), 0, Math.sin(rec.a0) * (WALL_R + push));
+      } else if (rec.jiggling) {
+        rec.seg.position.set(Math.cos(rec.a0) * WALL_R, 0, Math.sin(rec.a0) * WALL_R);
+        rec.jiggling = false;
+      }
       const st = wallSegs[i].state;
       if (st === rec.state) continue;
       const prev = rec.state;
@@ -2862,14 +2889,27 @@ export class World3D {
   eventWallHit(ev) {
     const X = wx(ev.x), Z = wz(ev.y);
     const kind = ev.c;
+    const outAng = Math.atan2(Z, X);            // chips bounce out toward the attackers
+    // wall segment jolts and a bright impact flash lights up the wall top and the clawing zombies
+    const rec = this.wallSegs && this.wallSegs[ev.a];
+    if (rec) { rec.hitT = 0.24; rec.jiggling = true; }
     if (kind === 0) {
-      this.spawnBurst(X, 3.2, Z, 3, { color: [0.56, 0.4, 0.24], speed: 3.4, life: 0.34, size: 0.5, gravity: -10, colorJitter: true });
-      this.spawnBurst(X, 3.6, Z, 1, { color: [0.42, 0.32, 0.2], speed: 2.4, life: 0.3, size: 0.7, gravity: -8 });
+      // timber: splinters at hand height + glowing dust/embers above the wall line (visible from all sides)
+      this.spawnBurst(X, 3.8, Z, 10, { color: [0.68, 0.47, 0.26], speed: 6.4, life: 0.55, size: 0.82, gravity: -11, colorJitter: true, dir: outAng, spread: 2.6, elev: 0.4, vy: 1.6, spreadPos: 1.2 });
+      this.spawnBurst(X, 8.2, Z, 8, { color: [1.0, 0.86, 0.55], speed: 5.6, life: 0.38, size: 0.85, gravity: -7, dir: outAng, spread: 2.2, elev: 0.55, spreadPos: 1.4 });
+      this.spawnBurst(X, 11.4, Z, 6, { color: [0.66, 0.46, 0.26], speed: 4.4, life: 0.65, size: 0.8, gravity: -13, colorJitter: true, dir: outAng, spread: 2.2, elev: 0.7, spreadPos: 1.6 });
+      this.spawnSmoke(X, 10.6, Z, 5, { color: [0.48, 0.38, 0.26], size: 2.0, sizeEnd: 5.6, life: 1.0, alpha: 0.38, vy: 1.6, speed: 2.2, spreadPos: 1.8 });
+      this.fireLightFlash(ev.x, ev.y, 9.0, 0xffb060, 56, 0.18);
+      this.rings.spawn(X, Z, 2.2, 0xffc070, 0.26);
     } else {
-      this.spawnBurst(X, 3.6, Z, 3, { color: [0.66, 0.65, 0.6], speed: 3.2, life: 0.34, size: 0.55, gravity: -11, colorJitter: true });
-      this.spawnSmoke(X, 3.2, Z, 1, { color: [0.4, 0.38, 0.34], size: 1.2, sizeEnd: 3.4, life: 0.7, alpha: 0.28, vy: 0.8 });
+      this.spawnBurst(X, 4.0, Z, 10, { color: [0.74, 0.73, 0.68], speed: 6.6, life: 0.6, size: 0.88, gravity: -12, colorJitter: true, dir: outAng, spread: 2.6, elev: 0.4, vy: 1.6, spreadPos: 1.2 });
+      this.spawnBurst(X, 8.6, Z, 8, { color: [0.95, 0.97, 1.0], speed: 5.8, life: 0.36, size: 0.82, gravity: -8, dir: outAng, spread: 2.2, elev: 0.55, spreadPos: 1.4 });
+      this.spawnBurst(X, 11.6, Z, 6, { color: [0.72, 0.71, 0.66], speed: 4.6, life: 0.7, size: 0.85, gravity: -13, colorJitter: true, dir: outAng, spread: 2.2, elev: 0.7, spreadPos: 1.6 });
+      this.spawnSmoke(X, 10.8, Z, 5, { color: [0.52, 0.51, 0.48], size: 2.0, sizeEnd: 5.8, life: 1.05, alpha: 0.4, vy: 1.6, speed: 2.2, spreadPos: 1.8 });
+      this.fireLightFlash(ev.x, ev.y, 9.2, 0xc8d8ff, 56, 0.18);
+      this.rings.spawn(X, Z, 2.2, 0xcfd8ff, 0.26);
     }
-    this.addShake(0.04 + (ev.b || 0) * 0.0005);
+    this.addShake(0.09 + (ev.b || 0) * 0.0007);
   }
 
   eventWallBreak(ev) {
@@ -3076,10 +3116,23 @@ export class World3D {
       }
       const m = rec.model;
       m.root.position.set(wx(e.x), 0, wz(e.y));
-      m.root.rotation.y = yawForAngle(e.angle);
-      const freq = ZOMBIE_FREQ[e.kind] || 0.28;
-      const phase = e.t * freq + (e.id % 97) * 1.91;
-      m.update(phase, time, {});
+      const attacking = ((e.flags || 0) & 8) !== 0;
+      // attackers square up to the wall / keep in front of them
+      m.root.rotation.y = attacking
+        ? yawForAngle(Math.atan2(CASTLE.y - e.y, CASTLE.x - e.x))
+        : yawForAngle(e.angle);
+      rec.atk = (rec.atk || 0) + ((attacking ? 1 : 0) - (rec.atk || 0)) * Math.min(1, (dt || 0.016) * 12);
+      if (rec.atk < 0.02) rec.atk = 0;
+      if (attacking) {
+        // fast, time-driven clawing phase so zombies visibly hack at the wall while standing still
+        const atkRate = (e.kind === 2 || e.kind === 3 || e.kind === 4) ? 7.6 : 11.8;
+        const aphase = time * atkRate + (e.id % 97) * 1.91;
+        m.update(aphase, time, { attack: rec.atk });
+      } else {
+        const freq = ZOMBIE_FREQ[e.kind] || 0.28;
+        const phase = e.t * freq + (e.id % 97) * 1.91;
+        m.update(phase, time, { attack: rec.atk });
+      }
       if (e.kind === 4) {
         bossFound = true;
         this.bossLight.position.set(wx(e.x), 5.6, wz(e.y));

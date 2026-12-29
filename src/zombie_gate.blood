@@ -1414,7 +1414,12 @@ fn tick(mut st: GameState, dt: f64) {
                                 e.through = true
                             } else {
                                 st.wall_segs[seg_u] = segm
-                                emit(mut st, EV_WALL_HIT, e.seg, (wdmg * 10.0).to_i32(), segm.kind, swx, swy, 0.0, 0.0)
+                                // chips fly exactly where this zombie is clawing, not at the segment centre
+                                let eang2 = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+                                let ew = wall_contact_radius(eang2)
+                                let hx = CASTLE_X + std.f64.cos(eang2) * ew
+                                let hy = CASTLE_Y + std.f64.sin(eang2) * ew
+                                emit(mut st, EV_WALL_HIT, e.seg, (wdmg * 10.0).to_i32(), segm.kind, hx, hy, 0.0, 0.0)
                             }
                         }
                     } else {
