@@ -60,19 +60,29 @@ longer, leaning stride). The walk-cycle cadence is driven by distance travelled 
 faster and slower zombies genuinely step faster or slower (and Frost Spire slows both movement
 and stride).
 
+**Horde priorities** — zombies want to eat people, not walls. While a villager sleeps they all
+shuffle toward that easy prey; once they reach the camp they bite, then **stop to feed for a few
+seconds** before looking for another awake villager within ~130 px (lurching at 0.8× speed while
+chasing live prey). When no one is within reach they press on to the castle, because there may be
+people inside.
+
 ### Villagers & campfire
 
-All twelve villagers gather in one tight ring around the **south-west campfire** (the other three
-outer braziers are just watch-fires). Most warm their hands, one stands on the outer ring as a
-**lookout** scanning the dark, and one lies **asleep** by the embers (with `z z` above him).
+All twelve villagers gather organically around the **south-west campfire** (the other three outer
+braziers are just watch-fires): four sit close to the flames with knees up, a couple of pairs and
+singles stand chatting, a **lookout** stands apart on one side scanning the dark, and one lies
+**asleep** stretched out by the embers (`z z` above him).
 
-- When a zombie comes near, the lookout spots it from 95 px and shouts: the whole awake camp
-  **freaks out**, throws their arms up and sprints away in a weaving panic run, leashed close to
-  the fire. Floating `AAAH!`/`HELP!` text, exclamation marks and a scream synth sell the panic.
+- **The undead go for the sleeper first.** While someone sleeps, every zombie shuffles toward them;
+  the sleeper sleeps right through it and is bitten where he lies.
+- When a zombie comes near, the lookout spots it from 95 px and shouts; the whole awake camp
+  **freaks out** — arms thrown overhead, screaming (`AAAH!`/`HELP!` text, `!` markers and a scream
+  synth) and sprinting in a weaving panic run (80 px/s). They run until the dead are 150 px away,
+  then **huddle together trembling** where they stopped instead of snapping back to their seats.
+- After a long calm (14 s) they cautiously walk back to the fire, and resume sitting / standing /
+  sleeping. If danger returns they bolt again.
 - A villager who is bitten shivers through a 3-second infection countdown (bar above head) and
-  turns into a **Turned** walker that joins the horde.
-- The sleeper only wakes when the dead are almost on top of him (24 px) or a neighbour is bitten —
-  he is usually the first to go.
+  turns into a **Turned** walker that joins the horde; the biter pauses to feed for ~3.4 s.
 - Fresh survivors refill empty spots at each new wave.
 - Terrain scatter keeps clear of the camp and braziers, and the two braziers that used to sit
   right next to the mausoleums were moved to open ground.
@@ -135,12 +145,12 @@ horizon and change every restart.
   (Runner), office worker (plinth stripped), graded realistic woman (Sprinter), armoured
   undead knight (Gatebreaker), plus medieval peasant/monk/guard/shepherd villagers with
   undead-graded textures for Turned and Fallen Guard. Brutes are a vertex-bulked walker;
-  Bloaters are a vertex-swollen worker in a stretched shirt. A vertex-shader walk cycle
-  (`onBeforeCompile`) swings legs with knee bend, shoulders/arms, dresses/cloaks, and raises
-  arms overhead for panicking villagers (`uPanic`), while distance-driven phase, limp, trait
-  tint/lean/stride and a foot-planted bob give every walker its own gait. Textures are
-  downscaled at load (1024 albedo, 512 normal/metal-rough) and shared per template; everyone
-  casts and receives real shadows.
+  Bloaters are a vertex-swollen worker in a stretched shirt. A vertex-shader walk/pose rig
+  (`onBeforeCompile`) swings legs with knee bend, shoulders/arms, dresses/cloaks, sits
+  villagers by the fire (`uSit`) and raises arms overhead for panicking/huddled villagers
+  (`uPanic`), while distance-driven phase, limp, trait tint/lean/stride and a foot-planted
+  bob give every walker its own gait. Textures are downscaled at load (1024 albedo, 512
+  normal/metal-rough) and shared per template; everyone casts and receives real shadows.
 - **Effects** — GPU point particle pools (additive fire/sparks/embers/ash/fireflies and textured
   smoke/toxic miasma), expanding ring shockwaves, jagged additive lightning cylinders, pooled
   blood/toxic/scorch ground decals, and a final ShaderPass with filmic contrast, teal-shadow /

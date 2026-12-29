@@ -49,18 +49,25 @@ const CIV_FIRE_N: u64 = 1u64
 const CIV_FIRE_X: [f64; 1] = [236.0]
 const CIV_FIRE_Y: [f64; 1] = [556.0]
 const CIV_PER_FIRE: u64 = 12u64
-const CIV_SLOT_X: [f64; 12] = [16.0, 8.0, -8.0, -16.0, -8.0, 8.0, 24.2, 0.0, -24.2, -24.2, 0.0, 24.2]
-const CIV_SLOT_Y: [f64; 12] = [0.0, 13.9, 13.9, 0.0, -13.9, -13.9, 14.0, 28.0, 14.0, -14.0, -28.0, -14.0]
-const CIV_WATCH_SLOT: u64 = 7u64
-const CIV_SLEEP_SLOT: u64 = 9u64
+// Organic camp layout: four sitting close to the fire, pairs and singles standing back, lookout on one side,
+// the sleeper stretched out on the other. Facing: -1 = fire, -2 = outward, >=0 = face that slot.
+const CIV_SLOT_X: [f64; 12] = [-12.0, 4.0, 14.0, -2.0, 26.0, -22.0, -18.0, -25.0, 10.0, -10.0, 22.0, 24.0]
+const CIV_SLOT_Y: [f64; 12] = [-6.0, -13.0, 2.0, 13.0, 22.0, 8.0, -16.0, -10.0, -24.0, 24.0, -12.0, 9.0]
+const CIV_SLOT_POSE: [i32; 12] = [1, 1, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0]  // 0 stand, 1 sit, 2 lie
+const CIV_FACE_SLOT: [i32; 12] = [-1, -1, -1, -1, -2, -2, 7, 6, -1, -1, -1, -1]
+const CIV_WATCH_SLOT: u64 = 4u64
+const CIV_SLEEP_SLOT: u64 = 5u64
 const CIV_FLEE_R2: f64 = 3844.0   // a normal villager notices the dead within 62 px
 const CIV_WATCH_R2: f64 = 9025.0  // the lookout spots them from 95 px and shouts
-const CIV_SLEEP_R2: f64 = 576.0   // the sleeper only stirs when they are almost on top of him (24 px)
+const CIV_SAFE_R2: f64 = 22500.0  // once the dead are 150 px away they stop running and huddle, shaking
+const CIV_CALM_TIME: f64 = 14.0   // seconds huddled before they dare walk back to the fire
 const CIV_BITE_R2: f64 = 144.0
-const CIV_FLEE_SPEED: f64 = 56.0
+const CIV_FLEE_SPEED: f64 = 80.0
+const CIV_HUNT_MULT: f64 = 0.8   // zombies lurch slower when chasing live prey
+const CIV_FEED_TIME: f64 = 3.4   // seconds spent feeding on a bitten villager
 const CIV_WALK_SPEED: f64 = 28.0
 const CIV_INFECT_TIME: f64 = 2.8
-const CIV_LEASH: f64 = 108.0
+const CIV_AGGRO_R2: f64 = 16900.0 // zombies chase awake villagers within 130 px, then go back to the castle
 
 // Event kinds
 const EV_SHOT: i32 = 1
@@ -98,6 +105,10 @@ struct Enemy {
     y: f64,
     gx: f64,
     gy: f64,
+    wgx: f64,
+    wgy: f64,
+    hunting: bool,
+    feed_t: f64,
     angle: f64,
     slow_t: f64,
     slow_factor: f64,
@@ -116,6 +127,7 @@ struct Civilian {
     home: i32,
     slot: i32,
     role: i32,
+    pose: i32,
     variant: i32,
     state: i32,
     x: f64,
@@ -123,6 +135,7 @@ struct Civilian {
     hx: f64,
     hy: f64,
     t: f64,
+    calm_t: f64,
     infect_t: f64,
     infect_max: f64,
     angle: f64,
@@ -441,6 +454,10 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         y: y,
         gx: gx,
         gy: gy,
+        wgx: gx,
+        wgy: gy,
+        hunting: false,
+        feed_t: 0.0,
         angle: ang,
         slow_t: 0.0,
         slow_factor: 1.0,
@@ -844,6 +861,18 @@ fn compact_projectiles(mut st: GameState) {
 
 // ── Villagers at the outer campfires ──────────────────────────────────────────────────────────
 
+fn civ_idle_angle_at(slot: u64, x: f64, y: f64) -> f64 {
+    let f = CIV_FACE_SLOT[slot]
+    if f == -2 {
+        return std.f64.atan2(y - CIV_FIRE_Y[0], x - CIV_FIRE_X[0])
+    }
+    if f >= 0 {
+        let o = f.to_u64()
+        return std.f64.atan2(CIV_SLOT_Y[o] - y, CIV_SLOT_X[o] - x)
+    }
+    std.f64.atan2(CIV_FIRE_Y[0] - y, CIV_FIRE_X[0] - x)
+}
+
 fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
     let idx = home * CIV_PER_FIRE + slot
     let fx = CIV_FIRE_X[home]
@@ -851,11 +880,8 @@ fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
     let hx = fx + CIV_SLOT_X[idx]
     let hy = fy + CIV_SLOT_Y[idx]
     let role = if slot == CIV_WATCH_SLOT { 1 } else if slot == CIV_SLEEP_SLOT { 2 } else { 0 }
-    let ang = if role == 0 {
-        std.f64.atan2(fy - hy, fx - hx)
-    } else {
-        std.f64.atan2(hy - fy, hx - fx)
-    }
+    let pose = CIV_SLOT_POSE[idx]
+    let ang = civ_idle_angle_at(idx, hx, hy)
     let id = st.next_civ_id
     st.next_civ_id += 1
     st.civilians.push(Civilian {
@@ -864,6 +890,7 @@ fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
         home: home.to_i32(),
         slot: slot.to_i32(),
         role: role,
+        pose: pose,
         variant: (idx % 4u64).to_i32(),
         state: 0,
         x: hx,
@@ -871,11 +898,35 @@ fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
         hx: hx,
         hy: hy,
         t: 0.0,
+        calm_t: 0.0,
         infect_t: 0.0,
         infect_max: 0.0,
         angle: ang,
     })
     id
+}
+
+/// The zombie that just bit a villager stops to feed on them for a few seconds.
+fn start_feeding(mut st: GameState, x: f64, y: f64) {
+    let best_d2 = CIV_BITE_R2
+    let bi = 999999u64
+    let j = 0u64
+    while j < st.enemies.len() {
+        let e = st.enemies[j]
+        if e.alive {
+            let d2 = dist2(x, y, e.x, e.y)
+            if d2 <= best_d2 {
+                best_d2 = d2
+                bi = j
+            }
+        }
+        j += 1
+    }
+    if bi < st.enemies.len() {
+        let e = st.enemies[bi]
+        if e.feed_t < CIV_FEED_TIME { e.feed_t = CIV_FEED_TIME }
+        st.enemies[bi] = e
+    }
 }
 
 /// Make sure the camp has all twelve villagers again (called on reset and at each new wave).
@@ -926,8 +977,8 @@ fn compact_civilians(mut st: GameState) {
     st.civilians = nc
 }
 
-/// Villagers gather at the campfire, panic and flee when the dead approach, get bitten and turn into walkers.
-/// One lookout spots danger early and shouts; one sleeper only wakes when danger is on top of him.
+/// Villagers gather at the campfire, panic and flee when the dead approach, huddle in fear afterwards,
+/// get bitten and turn into walkers. One lookout spots danger early; one sleeper only wakes when bitten.
 fn update_civilians(mut st: GameState, dt: f64) {
     // lookout check: if the watcher sees a zombie, the whole awake camp panics
     let watcher_alert = false
@@ -990,7 +1041,7 @@ fn update_civilians(mut st: GameState, dt: f64) {
                 let aware = false
                 if near_d2 < 1.0e17 {
                     if civ.role == 2 {
-                        // the sleeper wakes when danger is on top of him or a neighbour is bitten
+                        // the sleeper sleeps through everything until a neighbour is bitten right beside him
                         let bitten_near = false
                         let ci = 0u64
                         while ci < st.civilians.len() {
@@ -1000,7 +1051,7 @@ fn update_civilians(mut st: GameState, dt: f64) {
                             }
                             ci += 1
                         }
-                        if near_d2 < CIV_SLEEP_R2 || bitten_near {
+                        if bitten_near {
                             aware = true
                         }
                     } else {
@@ -1016,63 +1067,79 @@ fn update_civilians(mut st: GameState, dt: f64) {
                     civ.infect_t = CIV_INFECT_TIME
                     civ.angle = std.f64.atan2(ny - civ.y, nx - civ.x)
                     emit(mut st, EV_INFECT, civ.variant, 0, 0, civ.x, civ.y, 0.0, 0.0)
-                } else if aware {
-                    if civ.state == 0 {
-                        emit(mut st, EV_PANIC, civ.variant, civ.role, 0, civ.x, civ.y, 0.0, 0.0)
-                    }
-                    // run screaming away from the nearest zombie, weaving in panic, leashed near the camp
-                    let ddx = civ.x - nx
-                    let ddy = civ.y - ny
-                    let dl = std.f64.hypot(ddx, ddy)
-                    let vx = if dl > 0.001 { ddx / dl } else { 1.0 }
-                    let vy = if dl > 0.001 { ddy / dl } else { 0.0 }
-                    let hdx = civ.hx - civ.x
-                    let hdy = civ.hy - civ.y
-                    let hd = std.f64.hypot(hdx, hdy)
-                    let rvx = if hd > CIV_LEASH { hdx / hd } else { vx }
-                    let rvy = if hd > CIV_LEASH { hdy / hd } else { vy }
-                    let wob = std.f64.sin(civ.t * 0.09 + 1.7) * 0.35
-                    let pvx = rvx - rvy * wob
-                    let pvy = rvy + rvx * wob
-                    let pl = std.f64.hypot(pvx, pvy)
-                    let step = CIV_FLEE_SPEED * dt
-                    let sx = if pl > 0.001 { pvx / pl } else { vx }
-                    let sy = if pl > 0.001 { pvy / pl } else { vy }
-                    civ.x = clamp_f64(civ.x + sx * step, 30.0, 1250.0)
-                    civ.y = clamp_f64(civ.y + sy * step, 30.0, 690.0)
-                    let cdx = civ.x - CASTLE_X
-                    let cdy = civ.y - CASTLE_Y
-                    let cd = std.f64.hypot(cdx, cdy)
-                    if cd > 0.001 && cd < 222.0 {
-                        civ.x = CASTLE_X + cdx / cd * 222.0
-                        civ.y = CASTLE_Y + cdy / cd * 222.0
-                    }
-                    civ.t += step
-                    civ.angle = std.f64.atan2(sy, sx)
-                    civ.state = 1
-                } else if civ.state == 1 {
-                    // danger gone: walk back to the fire
-                    let hdx = civ.hx - civ.x
-                    let hdy = civ.hy - civ.y
-                    let hd = std.f64.hypot(hdx, hdy)
-                    if hd < 4.0 {
-                        civ.x = civ.hx
-                        civ.y = civ.hy
-                        civ.state = 0
-                        let fx = CIV_FIRE_X[civ.home.to_u64()]
-                        let fy = CIV_FIRE_Y[civ.home.to_u64()]
-                        civ.angle = if civ.role == 0 { std.f64.atan2(fy - civ.y, fx - civ.x) } else { std.f64.atan2(civ.y - fy, civ.x - fx) }
-                    } else {
-                        let step = if CIV_WALK_SPEED * dt > hd { hd } else { CIV_WALK_SPEED * dt }
-                        civ.x += hdx / hd * step
-                        civ.y += hdy / hd * step
-                        civ.t += step
-                        civ.angle = std.f64.atan2(hdy, hdx)
-                    }
+                    start_feeding(mut st, civ.x, civ.y)
                 } else {
-                    let fx = CIV_FIRE_X[civ.home.to_u64()]
-                    let fy = CIV_FIRE_Y[civ.home.to_u64()]
-                    civ.angle = if civ.role == 0 { std.f64.atan2(fy - civ.y, fx - civ.x) } else { std.f64.atan2(civ.y - fy, civ.x - fx) }
+                    if aware && civ.state != 1 {
+                        if civ.state != 2 {
+                            emit(mut st, EV_PANIC, civ.variant, civ.role, civ.state, civ.x, civ.y, 0.0, 0.0)
+                        }
+                        civ.state = 1
+                        civ.calm_t = 0.0
+                    }
+                    if civ.state == 1 {
+                        if near_d2 > CIV_SAFE_R2 || near_d2 >= 1.0e17 {
+                            // out of reach: stop running and huddle, shaking
+                            civ.state = 3
+                            civ.calm_t = 0.0
+                            civ.angle = std.f64.atan2(CIV_FIRE_Y[0] - civ.y, CIV_FIRE_X[0] - civ.x)
+                        } else {
+                            // run screaming away from the nearest zombie, weaving in panic and steering off the map edges
+                            let ddx = civ.x - nx
+                            let ddy = civ.y - ny
+                            let dl = std.f64.hypot(ddx, ddy)
+                            let vx = if dl > 0.001 { ddx / dl } else { 1.0 }
+                            let vy = if dl > 0.001 { ddy / dl } else { 0.0 }
+                            if civ.x < 80.0 { vx += 0.9 }
+                            if civ.x > 1200.0 { vx -= 0.9 }
+                            if civ.y < 80.0 { vy += 0.9 }
+                            if civ.y > 640.0 { vy -= 0.9 }
+                            let wob = std.f64.sin(civ.t * 0.09 + 1.7) * 0.35
+                            let pvx = vx - vy * wob
+                            let pvy = vy + vx * wob
+                            let pl = std.f64.hypot(pvx, pvy)
+                            let step = CIV_FLEE_SPEED * dt
+                            let sx = if pl > 0.001 { pvx / pl } else { vx }
+                            let sy = if pl > 0.001 { pvy / pl } else { vy }
+                            civ.x = clamp_f64(civ.x + sx * step, 30.0, 1250.0)
+                            civ.y = clamp_f64(civ.y + sy * step, 30.0, 690.0)
+                            let cdx = civ.x - CASTLE_X
+                            let cdy = civ.y - CASTLE_Y
+                            let cd = std.f64.hypot(cdx, cdy)
+                            if cd > 0.001 && cd < 222.0 {
+                                civ.x = CASTLE_X + cdx / cd * 222.0
+                                civ.y = CASTLE_Y + cdy / cd * 222.0
+                            }
+                            civ.t += step
+                            civ.angle = std.f64.atan2(sy, sx)
+                        }
+                    } else if civ.state == 3 {
+                        // huddled and trembling; only after a long calm do they dare head back
+                        civ.calm_t += dt
+                        if civ.calm_t > CIV_CALM_TIME {
+                            civ.state = 4
+                            civ.calm_t = 0.0
+                        }
+                    } else if civ.state == 4 {
+                        // cautiously walk back toward the fire
+                        let hdx = civ.hx - civ.x
+                        let hdy = civ.hy - civ.y
+                        let hd = std.f64.hypot(hdx, hdy)
+                        if hd < 4.0 {
+                            civ.x = civ.hx
+                            civ.y = civ.hy
+                            civ.state = 0
+                            civ.angle = civ_idle_angle_at(civ.slot.to_u64(), civ.x, civ.y)
+                        } else {
+                            let step = if CIV_WALK_SPEED * dt > hd { hd } else { CIV_WALK_SPEED * dt }
+                            civ.x += hdx / hd * step
+                            civ.y += hdy / hd * step
+                            civ.t += step
+                            civ.angle = std.f64.atan2(hdy, hdx)
+                        }
+                    } else {
+                        // at ease around the fire
+                        civ.angle = civ_idle_angle_at(civ.slot.to_u64(), civ.x, civ.y)
+                    }
                 }
                 // bite check after moving
                 if civ.state != 2 {
@@ -1086,6 +1153,7 @@ fn update_civilians(mut st: GameState, dt: f64) {
                             civ.infect_t = CIV_INFECT_TIME
                             civ.angle = std.f64.atan2(e.y - civ.y, e.x - civ.x)
                             emit(mut st, EV_INFECT, civ.variant, 0, 0, civ.x, civ.y, 0.0, 0.0)
+                            start_feeding(mut st, civ.x, civ.y)
                             j2 = en2
                         }
                         j2 += 1
@@ -1174,7 +1242,61 @@ fn tick(mut st: GameState, dt: f64) {
                     e.slow_factor = 1.0
                 }
             }
-            let sp = e.speed * (if e.slow_t > 0.0 { e.slow_factor } else { 1.0 })
+            if e.feed_t > 0.0 {
+                // feeding on a bitten villager: stationary until the meal is done
+                e.feed_t -= dt
+                if e.feed_t < 0.0 { e.feed_t = 0.0 }
+                st.enemies[i] = e
+            } else {
+            // prey: while someone sleeps, every zombie shuffles toward them; once they are bitten/gone,
+            // chase any awake villager nearby, otherwise press on to the castle wall
+            let sleeper_x = 0.0
+            let sleeper_y = 0.0
+            let sleeper_found = false
+            let ci = 0u64
+            while ci < st.civilians.len() {
+                let c = st.civilians[ci]
+                if c.alive && c.role == 2 && c.state == 0 {
+                    sleeper_found = true
+                    sleeper_x = c.x
+                    sleeper_y = c.y
+                }
+                ci += 1
+            }
+            let hunting = false
+            if sleeper_found {
+                e.gx = sleeper_x
+                e.gy = sleeper_y
+                hunting = true
+            } else {
+                let best_d2 = CIV_AGGRO_R2
+                let bx = 0.0
+                let by = 0.0
+                let ci2 = 0u64
+                while ci2 < st.civilians.len() {
+                    let c = st.civilians[ci2]
+                    if c.alive && c.state != 2 {
+                        let d2 = dist2(e.x, e.y, c.x, c.y)
+                        if d2 < best_d2 {
+                            best_d2 = d2
+                            bx = c.x
+                            by = c.y
+                        }
+                    }
+                    ci2 += 1
+                }
+                if best_d2 < CIV_AGGRO_R2 {
+                    e.gx = bx
+                    e.gy = by
+                    hunting = true
+                } else {
+                    e.gx = e.wgx
+                    e.gy = e.wgy
+                    hunting = false
+                }
+            }
+            e.hunting = hunting
+            let sp = e.speed * (if e.slow_t > 0.0 { e.slow_factor } else { 1.0 }) * (if hunting { CIV_HUNT_MULT } else { 1.0 })
             let dx = e.gx - e.x
             let dy = e.gy - e.y
             let d = std.f64.hypot(dx, dy)
@@ -1285,7 +1407,7 @@ fn tick(mut st: GameState, dt: f64) {
             let cd2 = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
             let eang = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
             let er = wall_contact_radius(eang)
-            if gd2 <= 100.0 || cd2 <= er * er {
+            if !hunting && (gd2 <= 100.0 || cd2 <= er * er) {
                 e.alive = false
                 let dmg = e.gate_dmg
                 let kind = e.kind
@@ -1301,6 +1423,7 @@ fn tick(mut st: GameState, dt: f64) {
                 }
             } else {
                 st.enemies[i] = e
+            }
             }
         }
         i += 1
@@ -1622,7 +1745,7 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
         let c = st.civilians[cv]
         if c.alive {
             put_u32(mut out, off, c.id); off += 4u64
-            put_u32(mut out, off, (c.variant + c.state * 8 + c.role * 64).to_u32()); off += 4u64
+            put_u32(mut out, off, (c.variant + c.state * 8 + c.role * 64 + c.pose * 256).to_u32()); off += 4u64
             put_u32(mut out, off, enc_pos(c.x)); off += 4u64
             put_u32(mut out, off, enc_pos(c.y)); off += 4u64
             put_u32(mut out, off, enc_angle(c.angle)); off += 4u64
@@ -1742,6 +1865,7 @@ pub fn main() -> u8 {
 
 test "zombies spawn around the perimeter and steer to the castle" {
     let st = new_state(7u64)
+    st.civilians.clear()
     let id = spawn_wave_enemy(mut st, 0)
     assert id != 0u32
     let e0 = st.enemies[0]
@@ -1756,6 +1880,7 @@ test "zombies spawn around the perimeter and steer to the castle" {
 
 test "free-roaming zombie reaches the wall and damages the keep" {
     let st = new_state(9u64)
+    st.civilians.clear()
     st.phase = 1
     st.queue.push(0u8)
     st.queue_gap.push(0.1)
@@ -1833,6 +1958,7 @@ test "snapshot encodes magic, entities and events" {
 
 test "defeat happens when the gate falls" {
     let st = new_state(4u64)
+    st.civilians.clear()
     st.phase = 1
     st.queue.push(0u8)
     st.queue_gap.push(0.1)
@@ -1849,6 +1975,7 @@ test "defeat happens when the gate falls" {
 
 test "zombies slide around pads and crypts and hit the wall at its surface" {
     let st = new_state(21u64)
+    st.civilians.clear()
     st.phase = 1
     // walker placed behind outer pad 3 (327, 496), heading straight at the wall behind it
     let pxi = PAD_X[3u64]
@@ -2062,4 +2189,115 @@ test "lookout raises the alarm while the sleeper sleeps until bitten" {
         }
     }
     assert !sleeper_alive
+}
+
+test "zombies go for the sleeping villager before marching on the castle" {
+    let st = new_state(36u64)
+    let sleeper = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 2 { sleeper = c }
+        i += 1
+    }
+    assert sleeper.role == 2
+    let id = spawn_enemy_at(mut st, 0, 1200.0, 120.0, 640.0, 350.0, 1.0, 2.0)
+    assert id != 0u32
+    let steps = 0u64
+    let turned = false
+    let damaged = false
+    while steps < 1400u64 && !turned {
+        tick(mut st, 0.05)
+        steps += 1
+        if st.gate_hp < GATE_MAX_HP { damaged = true }
+        let alive = false
+        let k = 0u64
+        while k < st.civilians.len() {
+            let c = st.civilians[k]
+            if c.id == sleeper.id && c.alive { alive = true }
+            k += 1
+        }
+        if !alive { turned = true }
+    }
+    assert turned
+    assert !damaged
+    // with nobody left outside, a walker goes for the castle wall again
+    st.civilians.clear()
+    let id2 = spawn_enemy_at(mut st, 0, 900.0, 350.0, 640.0 + WALL_FACE, 350.0, 1.0, 3.0)
+    assert id2 != 0u32
+    let steps2 = 0u64
+    while steps2 < 600u64 && st.gate_hp == GATE_MAX_HP {
+        tick(mut st, 0.05)
+        steps2 += 1
+    }
+    assert st.gate_hp < GATE_MAX_HP
+}
+
+test "panicked villagers huddle in fear before cautiously returning" {
+    let st = new_state(37u64)
+    let watcher = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 1 { watcher = c }
+        i += 1
+    }
+    // a slow zombie just beside the lookout: the camp panics
+    let id = spawn_enemy_at(mut st, 0, watcher.x + 60.0, watcher.y + 10.0, 640.0, 350.0, 1.0, 0.1)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let fled_n = 0u64
+    let i2 = 0u64
+    while i2 < st.civilians.len() {
+        let c = st.civilians[i2]
+        if c.state == 1 { fled_n += 1 }
+        i2 += 1
+    }
+    assert fled_n >= 8u64
+    // the zombie is gone: they stop running and huddle where they are, away from home
+    let e0 = st.enemies[0]
+    e0.alive = false
+    st.enemies[0] = e0
+    tick(mut st, 0.05)
+    let huddled = 0u64
+    let moved = 0u64
+    let i3 = 0u64
+    while i3 < st.civilians.len() {
+        let c = st.civilians[i3]
+        if c.state == 3 {
+            huddled += 1
+            if dist2(c.x, c.y, c.hx, c.hy) > 4.0 { moved += 1 }
+        }
+        i3 += 1
+    }
+    assert huddled >= 8u64
+    assert moved >= 1u64
+    // after a few seconds they are still huddled (no instant return)
+    let t1 = 0u64
+    while t1 < 60u64 {
+        tick(mut st, 0.05)
+        t1 += 1
+    }
+    let still = 0u64
+    let i4 = 0u64
+    while i4 < st.civilians.len() {
+        let c = st.civilians[i4]
+        if c.state == 3 { still += 1 }
+        i4 += 1
+    }
+    assert still >= 8u64
+    // after the long calm they cautiously walk back
+    let t2 = 0u64
+    while t2 < 340u64 {
+        tick(mut st, 0.05)
+        t2 += 1
+    }
+    let back = 0u64
+    let i5 = 0u64
+    while i5 < st.civilians.len() {
+        let c = st.civilians[i5]
+        if c.state == 4 || c.state == 0 { back += 1 }
+        i5 += 1
+    }
+    assert back >= 6u64
 }

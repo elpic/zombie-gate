@@ -1440,9 +1440,10 @@ function installWalkShader(mat, walkU) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, walkU);
     if (!shader.uniforms.uPanic) shader.uniforms.uPanic = { value: 0 };
+    if (!shader.uniforms.uSit) shader.uniforms.uSit = { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
 uniform float uWalkPhase; uniform float uWalkAmp; uniform float uStride; uniform float uArmSwing; uniform float uKnee;
-uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl; uniform float uPanic;
+uniform float uLegY; uniform float uKneeY; uniform float uArmY; uniform float uArmX; uniform float uSide; uniform float uLimp; uniform float uCrawl; uniform float uPanic; uniform float uSit;
 mat3 zgRX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 `);
     shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
@@ -1465,6 +1466,31 @@ vec3 zgNrm = objectNormal;
       zgNrm = normalize(mix(zgNrm, zgRX(-aa) * zgNrm, wl));
       zgPos = mix(zgPos, apR + zgRX(aa) * (zgPos - apR), wr);
       zgNrm = normalize(mix(zgNrm, zgRX(aa) * zgNrm, wr));
+    }
+  }
+  if (uSit > 0.001) {
+    // sitting by the fire: thighs forward, shins down, forearms resting forward
+    float legMaskS = 1.0 - smoothstep(uLegY - 0.07, uLegY + 0.05, position.y);
+    if (legMaskS > 0.001) {
+      vec3 piv = vec3(0.0, uLegY, 0.0);
+      float hs = -1.42 * uSit;
+      float ks = 1.32 * uSit;
+      vec3 r = zgRX(hs) * (zgPos - piv);
+      vec3 nr = zgRX(hs) * zgNrm;
+      float km = 1.0 - smoothstep(uKneeY - 0.07, uKneeY + 0.05, position.y);
+      vec3 kp = vec3(0.0, uKneeY, 0.0);
+      vec3 kpR = piv + zgRX(hs) * (kp - piv);
+      r = mix(r, kpR + zgRX(ks) * (r - kpR), km);
+      nr = mix(nr, zgRX(ks) * nr, km);
+      zgPos = mix(zgPos, piv + r, legMaskS);
+      zgNrm = normalize(mix(zgNrm, nr, legMaskS));
+    }
+    float armMaskS = smoothstep(uArmX - 0.03, uArmX + 0.05, abs(position.x)) * smoothstep(-0.62, -0.45, position.y) * (1.0 - smoothstep(uArmY + 0.55, uArmY + 0.75, position.y));
+    if (armMaskS > 0.001) {
+      float sideS = smoothstep(-uSide, uSide, position.x);
+      vec3 ap = vec3((sideS * 2.0 - 1.0) * uArmX, uArmY, 0.0);
+      zgPos = mix(zgPos, ap + zgRX(-0.95 * uSit) * (zgPos - ap), armMaskS);
+      zgNrm = normalize(mix(zgNrm, zgRX(-0.95 * uSit) * zgNrm, armMaskS));
     }
   }
   if (stride > 0.0001) {
@@ -1672,7 +1698,7 @@ function createCivilianModel(variant, seed, mats) {
     uWalkPhase: { value: 0 }, uWalkAmp: { value: 1 }, uStride: { value: P.stride }, uArmSwing: { value: P.armSwing },
     uKnee: { value: P.knee }, uLegY: { value: P.legY }, uKneeY: { value: P.kneeY }, uArmY: { value: P.armY },
     uArmX: { value: P.armX }, uSide: { value: P.side }, uLimp: { value: 0 }, uCrawl: { value: 0 },
-    uPanic: { value: 0 },
+    uPanic: { value: 0 }, uSit: { value: 0 },
   };
   installWalkShader(mat, walkU);
   const root = new THREE.Group();
@@ -1695,41 +1721,66 @@ function updateCivilianModel(m, c, time) {
   m.root.position.set(wx(c.x), 0, wz(c.y));
   m.root.rotation.y = yawForAngle(c.angle);
   const P = m.P;
+  const W = m.walkU;
+  W.uSit.value = 0;
+  W.uPanic.value = 0;
+  W.uWalkAmp.value = 1;
   if (c.state === 2) {
     // infected: shiver and stoop while the fever takes hold
     const k = c.infectMax > 0 ? Math.min(1, Math.max(0, 1 - c.infectT / c.infectMax)) : 1;
-    m.walkU.uWalkPhase.value = m.phase;
-    m.walkU.uWalkAmp.value = 1;
-    m.walkU.uPanic.value = 0;
+    W.uWalkPhase.value = m.phase;
     m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, k * 0.85);
-    m.visual.position.y = 0;
-    m.visual.rotation.set(0.08 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
+    m.visual.position.y = -m.legLenWorld * 0.06;
+    m.visual.rotation.set(0.1 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
   } else if (c.state === 1) {
     // panic run: arms thrown up, longer flailing stride
     const ph = c.t * 0.27 + m.seedPhase * 0.3;
     m.phase = ph;
-    m.walkU.uWalkPhase.value = ph;
-    m.walkU.uWalkAmp.value = 1.28;
-    m.walkU.uPanic.value = 1;
+    W.uWalkPhase.value = ph;
+    W.uWalkAmp.value = 1.28;
+    W.uPanic.value = 1;
     m.mat.color.copy(m.baseColor);
     const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
     const drop = m.legLenWorld * (1 - Math.cos(P.stride * 1.28 * Math.abs(sw))) * 0.94;
     m.visual.position.y = -drop;
     m.visual.rotation.set(0.12 + s2 * 0.03, 0, sw * 0.055);
+  } else if (c.state === 3) {
+    // huddled in fear: arms half raised, trembling
+    W.uWalkPhase.value = 0.0;
+    m.phase = 0.0;
+    W.uWalkAmp.value = 1;
+    W.uPanic.value = 0.5;
+    m.mat.color.copy(m.baseColor);
+    m.visual.position.y = -m.legLenWorld * 0.03;
+    m.visual.rotation.set(0.05 + Math.sin(time * 12 + m.seedPhase) * 0.012, Math.sin(time * 3 + m.seedPhase) * 0.1, Math.sin(time * 16 + m.seedPhase) * 0.022);
+  } else if (c.state === 4) {
+    // cautiously walking back to the fire
+    const ph = c.t * 0.27 + m.seedPhase * 0.3;
+    m.phase = ph;
+    W.uWalkPhase.value = ph;
+    m.mat.color.copy(m.baseColor);
+    const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
+    const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
+    m.visual.position.y = -drop;
+    m.visual.rotation.set(0.045 + s2 * 0.02, 0, sw * 0.03);
   } else if (c.role === 2) {
     // asleep by the fire: lying on his back, breathing slowly
-    m.walkU.uWalkPhase.value = 0.0;
-    m.walkU.uWalkAmp.value = 1;
-    m.walkU.uPanic.value = 0;
+    W.uWalkPhase.value = 0.0;
     m.phase = 0.0;
     m.mat.color.copy(m.baseColor);
     m.visual.position.y = 0.34;
     m.visual.rotation.set(-1.42 + Math.sin(time * 1.1 + m.seedPhase) * 0.018, 0, 0.06);
+  } else if (c.pose === 1) {
+    // sitting around the fire, knees up, hands toward the flames
+    W.uWalkPhase.value = 0.0;
+    W.uSit.value = 1;
+    m.phase = 0.0;
+    m.mat.color.copy(m.baseColor);
+    m.visual.position.y = -m.legLenWorld * 0.52;
+    m.visual.rotation.set(0.06 + Math.sin(time * 0.9 + m.seedPhase) * 0.018, Math.sin(time * 0.4 + m.seedPhase) * 0.07, 0.015 * Math.sin(time * 0.7 + m.seedPhase));
   } else {
-    // idle by the fire / lookout scanning the dark
-    m.walkU.uWalkPhase.value = 0.0;
-    m.walkU.uWalkAmp.value = 1;
-    m.walkU.uPanic.value = 0;
+    // standing by the fire / lookout scanning the dark
+    W.uWalkPhase.value = 0.0;
     m.phase = 0.0;
     m.mat.color.copy(m.baseColor);
     m.visual.position.y = 0;

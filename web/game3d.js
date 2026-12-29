@@ -170,7 +170,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       t: u[o + 5] / 32,
@@ -610,7 +610,7 @@ function drawOverlay(time) {
       ctx.strokeText('!', p.x, p.y);
       ctx.fillStyle = '#ffd27a';
       ctx.fillText('!', p.x, p.y);
-    } else if (c.role === 2) {
+    } else if (c.pose === 2) {
       const p = world.project(c.x, c.y, 2.3);
       if (!p.visible) continue;
       const bob = Math.sin(time * 1.4 + c.id) * 2;
