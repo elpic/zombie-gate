@@ -134,6 +134,14 @@ export const ENEMIES = [
   { key: 'brute', name: 'Brute', label: 'Brute' },
   { key: 'bloater', name: 'Bloater', label: 'Bloater' },
   { key: 'boss', name: 'Gatebreaker', label: 'Gatebreaker' },
+  { key: 'sprinter', name: 'Sprinter', label: 'Sprinter' },
+  { key: 'turned', name: 'Turned', label: 'Turned villager' },
+  { key: 'fallen', name: 'Fallen Guard', label: 'Fallen Guard' },
+];
+
+// Outer campfires where villagers gather (sim px; mirrors CIV_FIRE_X/CIV_FIRE_Y in the Blood core).
+export const CIVILIAN_FIRES = [
+  { x: 236, y: 556 }, { x: 1044, y: 556 }, { x: 242, y: 138 }, { x: 1036, y: 132 },
 ];
 
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).

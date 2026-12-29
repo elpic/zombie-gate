@@ -29,7 +29,8 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 - **Build:** click a tower card (or press `1`–`4`), then click an empty stone pad. Click a built
   tower to inspect / upgrade / sell it. Pads ring the outside walls and four sit in the courtyard.
 - **Controls:** `1`–`4` choose tower · `Click` build/select · `Space` start wave · `U` upgrade ·
-  `X`/`S` sell · `F` cycle speed 1×/2×/3× · `Wheel`/pinch/`+`/`-` zoom (`0` reset) · `P` pause ·
+  `X`/`S` sell · `F` cycle speed 1×/2×/3× · `Wheel`/pinch/`+`/`-` zoom (`0` reset view) ·
+  `Drag` the ground / hold `WASD` or arrow keys / touch-drag to pan across the valley · `P` pause ·
   `M` mute · `R` restart · `?` help · `Esc` cancel.
 
 ### Defences
@@ -43,10 +44,29 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 
 ### Enemies
 
-Shamblers (a mixed herd of realistic walkers in torn coats, dresses and shirts), Crawlers
-(fast scuttling ghouls on all fours), Brutes (broad, heavy undead), Bloaters (plague-swollen
-corpses that burst into toxic gas and split in two) and the wave-10 boss, **Gatebreaker** — a
-caped undead knight with a glowing visor, sword and shield.
+- **Shambler** — walker in a torn coat or stained shirt; steady, cheap, appears from wave 1.
+- **Crawler** — fast scuttling ghoul on all fours (wave 2+).
+- **Brute** — broad, heavy undead that soaks damage (wave 3+).
+- **Bloater** — plague-swollen corpse that bursts into toxic gas and splits into two walkers (wave 4+).
+- **Sprinter** — pale, fast runner in a torn dress with a long sprinting stride (wave 3+).
+- **Turned** — a freshly infected villager (peasant, monk, guard or shepherd) that rises after
+  being bitten; also shambles in from wave 4+.
+- **Fallen Guard** — armoured undead town guard with 25% damage resistance (wave 5+).
+- **Gatebreaker** — wave-10 boss: a caped undead knight with a glowing visor, sword and shield.
+
+Every non-boss zombie also rolls an individual gait trait at spawn: **slow** (×0.8 speed, +12% HP,
+darker carrion tint), **normal**, or **fast** (×1.3 speed, −12% HP, paler bloodied tint and a
+longer, leaning stride). The walk-cycle cadence is driven by distance travelled in Blood, so
+faster and slower zombies genuinely step faster or slower (and Frost Spire slows both movement
+and stride).
+
+### Villagers & campfires
+
+Twelve villagers (three at each of the four outer braziers) warm themselves at the campfires
+outside the castle. When zombies come near they flee, leashed close to their fire; if a zombie
+gets within bite range they are **bitten**, shiver for ~3 seconds while the infection bar fills,
+then turn into a **Turned** walker that joins the horde. Fresh survivors gather at each new wave
+while slots are empty. Pan/zoom over to the fires to watch (or lose) them.
 
 ## Architecture
 
@@ -115,6 +135,9 @@ horizon and change every restart.
   smoke/toxic miasma), expanding ring shockwaves, jagged additive lightning cylinders, pooled
   blood/toxic/scorch ground decals, and a final ShaderPass with filmic contrast, teal-shadow /
   warm-highlight grade, vignette and grain.
+- **Camera pan** — the view can be dragged with the mouse/touch or moved with `WASD`/arrow keys
+  within the map bounds; zoom range extended to 0.34×–1.75× so you can zoom right in and pan
+  across the valley and outer fires; the moon shadow frustum follows the view.
 - **Physics & scale** — zombies are human-sized against the architecture (walkers ~6.2 units vs a
   7-unit gate door, 10.5-unit curtain wall, 38-unit towers); feet are planted on the ground with a
   stride-synced drop instead of a float, and the GLSL walk phase is driven by distance travelled

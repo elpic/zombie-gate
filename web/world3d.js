@@ -1271,6 +1271,68 @@ function stripWorkerPlate(geo) {
   return g;
 }
 
+// Remove the round display plinth under the medieval town guard (the base sits below the feet plane).
+function stripGuardPlate(geo) {
+  const g = geo.clone();
+  const pos = g.attributes.position, idx = g.index.array;
+  const keep = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+    const ymax = Math.max(pos.getY(a), pos.getY(b), pos.getY(c));
+    if (ymax < -0.872) continue;
+    keep.push(a, b, c);
+  }
+  g.setIndex(keep);
+  return g;
+}
+
+// Colour-grade a human texture into a risen-corpse look: desaturated grey-green skin, grimy cloth, dark mottling.
+function gradeUndeadTexture(img, seed = 1) {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, size, size);
+  const id = ctx.getImageData(0, 0, size, size);
+  const d = id.data;
+  const hash = (x, y) => {
+    const v = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+      // pull 55% toward luminance, then grade to cold grey-green and darken slightly
+      let nr = r * 0.45 + lum * 0.55;
+      let ng = g * 0.45 + lum * 0.55;
+      let nb = b * 0.45 + lum * 0.55;
+      nr = nr * 0.82 + 4;
+      ng = ng * 0.93 + 9;
+      nb = nb * 0.80 + 3;
+      // mottled necrosis & grime blotches
+      const n = 0.86 + 0.22 * hash(x * 0.035, y * 0.035) + 0.08 * hash(x * 0.12, y * 0.12);
+      nr *= n; ng *= n; nb *= n;
+      const blot = hash(x * 0.012 + 5, y * 0.012 + 9);
+      if (blot > 0.86) {
+        nr = nr * 0.62 + 18; ng = ng * 0.55 + 8; nb = nb * 0.55 + 8;
+      }
+      d[i] = Math.max(0, Math.min(255, nr));
+      d[i + 1] = Math.max(0, Math.min(255, ng));
+      d[i + 2] = Math.max(0, Math.min(255, nb));
+    }
+  }
+  ctx.putImageData(id, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = false;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
 // Bulk up the walker into a heavy brute: broader torso, shoulders and arms.
 function deformBruteGeometry(geo) {
   const g = geo.clone();
@@ -1315,6 +1377,7 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
   const files = {
     man: 'zombie_man.glb', woman: 'zombie_woman.glb', worker: 'zombie_worker.glb',
     crawler: 'zombie_crawler.glb', knight: 'undead_knight.glb',
+    peasant: 'medieval_peasant.glb', monk: 'medieval_monk.glb', guard: 'medieval_guard.glb', shepherd: 'shepherd.glb',
   };
   const raw = await Promise.all(Object.entries(files).map(async ([key, file]) => [key, await loader.loadAsync(base + file)]));
   const out = {};
@@ -1335,8 +1398,17 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
     out[key] = { geo, mat };
   }
   out.worker = { geo: stripWorkerPlate(out.worker.geo), mat: out.worker.mat };
+  out.guard = { geo: stripGuardPlate(out.guard.geo), mat: out.guard.mat };
   out.brute = { geo: deformBruteGeometry(out.man.geo), mat: out.man.mat };
   out.bloater = { geo: deformBloaterGeometry(out.worker.geo), mat: out.worker.mat };
+  out.sprinter = { geo: out.woman.geo, mat: out.woman.mat };
+  for (const key of ['peasant', 'monk', 'guard', 'shepherd']) {
+    const zm = out[key].mat.clone();
+    zm.map = gradeUndeadTexture(out[key].mat.map.image, key.charCodeAt(0) + key.length * 17);
+    zm.color.setHex(0xffffff);
+    out[key + '_z'] = { geo: out[key].geo, mat: zm };
+  }
+  out.fallen = { geo: out.guard.geo, mat: out.guard_z.mat };
   for (const key of Object.keys(out)) {
     const b = geometryBounds(out[key].geo);
     out[key].minY = b.minY;
@@ -1346,63 +1418,9 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
   return out;
 }
 
-const ZOMBIE_HEIGHTS = [6.2, 5.8, 7.2, 6.6, 8.3];
-const ZOMBIE_TINTS = {
-  man: [0xffffff, 0xf2f0e8, 0xe9ece0, 0xf0e6dc],
-  woman: [0xffffff, 0xf0eee6, 0xe6e8e0],
-  worker: [0xffffff, 0xeef0e6, 0xe8e0d8],
-  crawler: [0xf2eee4, 0xe6eae0],
-  brute: [0xdcc8be],
-  bloater: [0xc4cfb4],
-  knight: [0xffffff],
-};
-// Limb pivots & swing amplitudes (model metres, y up, +z forward) for the shader-based walk cycle.
-const ZOMBIE_ANIM = {
-  man: { stride: 0.5, armSwing: 0.36, knee: 0.62, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.2, side: 0.05 },
-  woman: { stride: 0.38, armSwing: 0.24, knee: 0.0, legY: -0.05, kneeY: -0.45, armY: 0.4, armX: 0.22, side: 0.06 },
-  worker: { stride: 0.5, armSwing: 0.3, knee: 0.58, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.22, side: 0.05 },
-  crawler: { stride: 0, armSwing: 0, knee: 0, legY: -0.1, kneeY: -0.4, armY: 0.1, armX: 0.25, side: 0.06, crawl: 1 },
-  knight: { stride: 0.32, armSwing: 0.1, knee: 0.42, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.22, side: 0.05 },
-  brute: { stride: 0.42, armSwing: 0.26, knee: 0.55, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.25, side: 0.06 },
-  bloater: { stride: 0.42, armSwing: 0.24, knee: 0.4, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.25, side: 0.05 },
-};
-
-export function createZombieModel(kind, seed, mats) {
-  const Z = mats.zombies;
-  const rng = mulberry32(seed * 9176 + kind * 31 + 7);
-  const H = (ZOMBIE_HEIGHTS[kind] || 11.2) * (0.95 + rng() * 0.1);
-  let key;
-  if (kind === 0) {
-    const r = rng();
-    key = r < 0.55 ? 'man' : r < 0.8 ? 'woman' : 'worker';
-  } else if (kind === 1) key = 'crawler';
-  else if (kind === 2) key = 'brute';
-  else if (kind === 3) key = 'bloater';
-  else key = 'knight';
-  const tpl = Z[key];
-  const P = ZOMBIE_ANIM[key] || ZOMBIE_ANIM.man;
-  const sc = H / tpl.height;
-  const mat = tpl.mat.clone();
-  const tints = ZOMBIE_TINTS[key] || [0xffffff];
-  mat.color.setHex(tints[Math.floor(rng() * tints.length)]);
-  mat.metalness = 1.0;
-  mat.roughness = 1.0;
-
-  const limp = (kind === 0 || kind === 2) && rng() < 0.32;
-  const walkU = {
-    uWalkPhase: { value: 0 },
-    uWalkAmp: { value: 1 },
-    uStride: { value: P.stride },
-    uArmSwing: { value: P.armSwing },
-    uKnee: { value: P.knee },
-    uLegY: { value: P.legY },
-    uKneeY: { value: P.kneeY },
-    uArmY: { value: P.armY },
-    uArmX: { value: P.armX },
-    uSide: { value: P.side },
-    uLimp: { value: limp ? 1 : 0 },
-    uCrawl: { value: P.crawl ? 1 : 0 },
-  };
+// ── Character walk shader + zombie/civilian model factories ──────────────────────────────────
+function installWalkShader(mat, walkU) {
+  mat.customProgramCacheKey = () => 'zg-walk-v1';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, walkU);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
@@ -1493,7 +1511,86 @@ vec3 zgNrm = objectNormal;
 `);
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = zgPos;');
   };
-  mat.customProgramCacheKey = () => 'zg-walk-v1';
+}
+
+const ZOMBIE_HEIGHTS = [6.2, 5.8, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
+const ZOMBIE_KEYS = ['man', 'crawler', 'brute', 'bloater', 'knight', 'sprinter', 'peasant', 'fallen'];
+const TURNED_KEYS = ['peasant', 'monk', 'guard', 'shepherd'];
+const TURNED_KEYS_Z = ['peasant_z', 'monk_z', 'guard_z', 'shepherd_z'];
+const ZOMBIE_FREQ = [0.28, 0.26, 0.289, 0.308, 0.322, 0.23, 0.31, 0.278];
+const ZOMBIE_TINTS = {
+  man: [0xffffff, 0xf2f0e8, 0xe9ece0, 0xf0e6dc],
+  worker: [0xffffff, 0xeef0e6, 0xe8e0d8],
+  sprinter: [0xe4edf1, 0xd6e1e7, 0xecdfe0],
+  crawler: [0xf2eee4, 0xe6eae0],
+  brute: [0xdcc8be],
+  bloater: [0xc4cfb4],
+  knight: [0xffffff],
+  peasant: [0xffffff, 0xf2f4ec, 0xe6e9de],
+  monk: [0xffffff, 0xeff1e8],
+  guard: [0xffffff, 0xe9ebe2],
+  shepherd: [0xffffff, 0xf0f2e8],
+  fallen: [0xffffff, 0xe6e8e0],
+};
+const ZOMBIE_TRAIT_TINTS = [0x8f9c8a, 0xffffff, 0xf2d8cc]; // slow, normal, fast
+const ZOMBIE_ANIM = {
+  man: { stride: 0.5, armSwing: 0.36, knee: 0.62, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.2, side: 0.05 },
+  worker: { stride: 0.5, armSwing: 0.3, knee: 0.58, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.22, side: 0.05 },
+  sprinter: { stride: 0.62, armSwing: 0.5, knee: 0.5, legY: -0.05, kneeY: -0.45, armY: 0.4, armX: 0.22, side: 0.06 },
+  crawler: { stride: 0, armSwing: 0, knee: 0, legY: -0.1, kneeY: -0.4, armY: 0.1, armX: 0.25, side: 0.06, crawl: 1 },
+  knight: { stride: 0.32, armSwing: 0.1, knee: 0.42, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.22, side: 0.05 },
+  brute: { stride: 0.42, armSwing: 0.26, knee: 0.55, legY: -0.02, kneeY: -0.47, armY: 0.42, armX: 0.25, side: 0.06 },
+  bloater: { stride: 0.42, armSwing: 0.24, knee: 0.4, legY: -0.03, kneeY: -0.47, armY: 0.4, armX: 0.25, side: 0.05 },
+  peasant: { stride: 0.44, armSwing: 0.28, knee: 0.45, legY: -0.04, kneeY: -0.46, armY: 0.41, armX: 0.22, side: 0.055 },
+  monk: { stride: 0.4, armSwing: 0.22, knee: 0.0, legY: -0.04, kneeY: -0.46, armY: 0.41, armX: 0.22, side: 0.06 },
+  guard: { stride: 0.42, armSwing: 0.1, knee: 0.42, legY: -0.03, kneeY: -0.46, armY: 0.41, armX: 0.23, side: 0.055 },
+  shepherd: { stride: 0.4, armSwing: 0.08, knee: 0.35, legY: -0.04, kneeY: -0.46, armY: 0.41, armX: 0.22, side: 0.06 },
+  fallen: { stride: 0.42, armSwing: 0.1, knee: 0.42, legY: -0.03, kneeY: -0.46, armY: 0.41, armX: 0.23, side: 0.055 },
+};
+const GAITS = [
+  { roll: 0.05, r3: 0.028, pitch: 0.08, p2: 0.024, p3: 0.016, yaw: 0.05, yr: 0.5, yp: 0.4 },   // shambler
+  { roll: 0.085, r3: 0.04, pitch: 0.03, p2: 0.024, p3: 0.0, yaw: 0.1, yr: 0.5, yp: 0.0 },      // crawler
+  { roll: 0.045, r3: 0.02, pitch: 0.07, p2: 0.026, p3: 0.0, yaw: 0.045, yr: 0.45, yp: 0.0 },   // brute
+  { roll: 0.07, r3: 0.03, pitch: 0.05, p2: 0.024, p3: 0.0, yaw: 0.06, yr: 0.5, yp: 1.0 },      // bloater
+  { roll: 0.035, r3: 0.018, pitch: 0.045, p2: 0.022, p3: 0.0, yaw: 0.04, yr: 0.4, yp: 0.0 },   // knight
+  { roll: 0.06, r3: 0.03, pitch: 0.19, p2: 0.032, p3: 0.0, yaw: 0.055, yr: 0.5, yp: 0.2 },     // sprinter
+  { roll: 0.05, r3: 0.026, pitch: 0.085, p2: 0.024, p3: 0.012, yaw: 0.05, yr: 0.5, yp: 1.4 },  // turned
+  { roll: 0.04, r3: 0.02, pitch: 0.06, p2: 0.024, p3: 0.0, yaw: 0.04, yr: 0.45, yp: 0.3 },     // fallen guard
+];
+
+export function createZombieModel(kind, seed, mats, variant = 0, trait = 1) {
+  const Z = mats.zombies;
+  const rng = mulberry32(seed * 9176 + kind * 31 + 7);
+  const H = (ZOMBIE_HEIGHTS[kind] || 6.2) * (0.95 + rng() * 0.1);
+  const key = kind === 6 ? TURNED_KEYS_Z[(variant | 0) & 3] : (ZOMBIE_KEYS[kind] || 'man');
+  const tpl = Z[key];
+  const animKey = key.endsWith('_z') ? key.slice(0, -2) : key;
+  const P = ZOMBIE_ANIM[animKey] || ZOMBIE_ANIM.man;
+  const sc = H / tpl.height;
+  const mat = tpl.mat.clone();
+  const tints = ZOMBIE_TINTS[animKey] || ZOMBIE_TINTS[key] || [0xffffff];
+  const tintC = new THREE.Color(tints[Math.floor(rng() * tints.length)]);
+  tintC.multiply(new THREE.Color(ZOMBIE_TRAIT_TINTS[trait] ?? 0xffffff));
+  mat.color.copy(tintC);
+  mat.metalness = 1.0;
+  mat.roughness = 1.0;
+
+  const limp = (kind === 0 || kind === 2 || kind === 6) && rng() < 0.3;
+  const walkU = {
+    uWalkPhase: { value: 0 },
+    uWalkAmp: { value: trait === 2 ? 1.15 : trait === 0 ? 0.84 : 1.0 },
+    uStride: { value: P.stride },
+    uArmSwing: { value: P.armSwing },
+    uKnee: { value: P.knee },
+    uLegY: { value: P.legY },
+    uKneeY: { value: P.kneeY },
+    uArmY: { value: P.armY },
+    uArmX: { value: P.armX },
+    uSide: { value: P.side },
+    uLimp: { value: limp ? 1 : 0 },
+    uCrawl: { value: P.crawl ? 1 : 0 },
+  };
+  installWalkShader(mat, walkU);
 
   const root = new THREE.Group();
   const visual = new THREE.Group();
@@ -1508,16 +1605,9 @@ vec3 zgNrm = objectNormal;
   const legLenWorld = Math.max(0, P.legY - tpl.minY) * sc;
   const parts = {
     baseY: 0, kind, H, key, mesh, visual,
-    seedPhase: rng() * Math.PI * 2, limp, legLenWorld,
+    limp, legLenWorld, trait, variant,
   };
 
-  const GAITS = [
-    { roll: 0.05, r3: 0.028, pitch: 0.08, p2: 0.024, p3: 0.016, yaw: 0.05, yr: 0.5, yp: 0.4 },
-    { roll: 0.085, r3: 0.04, pitch: 0.03, p2: 0.024, p3: 0.0, yaw: 0.1, yr: 0.5, yp: 0.0 },
-    { roll: 0.045, r3: 0.02, pitch: 0.07, p2: 0.026, p3: 0.0, yaw: 0.045, yr: 0.45, yp: 0.0 },
-    { roll: 0.07, r3: 0.03, pitch: 0.05, p2: 0.024, p3: 0.0, yaw: 0.06, yr: 0.5, yp: 1.0 },
-    { roll: 0.035, r3: 0.018, pitch: 0.045, p2: 0.022, p3: 0.0, yaw: 0.04, yr: 0.4, yp: 0.0 },
-  ];
   function update(phase, t, opts = {}) {
     // Walk phase comes from distance travelled (Blood e.t), so cadence follows real speed and slows under frost.
     const c = phase;
@@ -1527,7 +1617,8 @@ vec3 zgNrm = objectNormal;
     const s3 = Math.sin(c * 0.37 + 1.3);
     const g = GAITS[kind] || GAITS[0];
     const roll = sw * g.roll + s3 * g.r3;
-    const pitch = g.pitch + s2 * g.p2 + s3 * g.p3;
+    const leanTrait = trait === 2 ? 0.045 : trait === 0 ? 0.012 : 0;
+    const pitch = g.pitch + leanTrait + s2 * g.p2 + s3 * g.p3;
     const yaw = Math.sin(c * g.yr + g.yp) * g.yaw;
     let drop = 0;
     if (P.stride > 0) {
@@ -1537,7 +1628,79 @@ vec3 zgNrm = objectNormal;
     visual.position.y = -drop;
     visual.rotation.set(pitch, yaw, roll);
   }
+
   return { root, parts, update, kind, H };
+}
+
+// ── Villagers (normal humans by the outer campfires, can be infected and turn) ───────────────
+const CIV_HEIGHTS = { peasant: 5.85, monk: 5.95, guard: 6.3, shepherd: 5.95 };
+const CIV_TINTS = [0xffffff, 0xf6efe4, 0xf2eadc, 0xe9e6dc];
+const CIV_SICK_COLOR = new THREE.Color(0x8fa382);
+
+function createCivilianModel(variant, seed, mats) {
+  const Z = mats.zombies;
+  const v = (variant | 0) & 3;
+  const key = TURNED_KEYS[v];
+  const tpl = Z[key];
+  const rng = mulberry32(seed * 733 + v * 19 + 3);
+  const H = (CIV_HEIGHTS[key] || 5.95) * (0.97 + rng() * 0.06);
+  const sc = H / tpl.height;
+  const mat = tpl.mat.clone();
+  mat.color.setHex(CIV_TINTS[Math.floor(rng() * CIV_TINTS.length)]);
+  mat.metalness = 1.0;
+  mat.roughness = 1.0;
+  const P = ZOMBIE_ANIM[key] || ZOMBIE_ANIM.man;
+  const walkU = {
+    uWalkPhase: { value: 0 }, uWalkAmp: { value: 1 }, uStride: { value: P.stride }, uArmSwing: { value: P.armSwing },
+    uKnee: { value: P.knee }, uLegY: { value: P.legY }, uKneeY: { value: P.kneeY }, uArmY: { value: P.armY },
+    uArmX: { value: P.armX }, uSide: { value: P.side }, uLimp: { value: 0 }, uCrawl: { value: 0 },
+  };
+  installWalkShader(mat, walkU);
+  const root = new THREE.Group();
+  const visual = new THREE.Group();
+  root.add(visual);
+  const mesh = new THREE.Mesh(tpl.geo, mat);
+  mesh.scale.setScalar(sc);
+  mesh.position.y = -tpl.minY * sc;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  visual.add(mesh);
+  return {
+    root, visual, mesh, mat, walkU, variant: v, key, H, P,
+    legLenWorld: Math.max(0, P.legY - tpl.minY) * sc,
+    baseColor: mat.color.clone(), seedPhase: rng() * 6.283, phase: 0,
+  };
+}
+
+function updateCivilianModel(m, c, time) {
+  m.root.position.set(wx(c.x), 0, wz(c.y));
+  m.root.rotation.y = yawForAngle(c.angle);
+  const P = m.P;
+  if (c.state === 2) {
+    // infected: shiver and stoop while the fever takes hold
+    const k = c.infectMax > 0 ? Math.min(1, Math.max(0, 1 - c.infectT / c.infectMax)) : 1;
+    m.walkU.uWalkPhase.value = m.phase;
+    m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, k * 0.85);
+    m.visual.position.y = 0;
+    m.visual.rotation.set(0.08 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
+  } else if (c.state === 1) {
+    // fleeing / walking back to the fire
+    const ph = c.t * 0.29 + m.seedPhase * 0.3;
+    m.phase = ph;
+    m.walkU.uWalkPhase.value = ph;
+    m.mat.color.copy(m.baseColor);
+    const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
+    const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
+    m.visual.position.y = -drop;
+    m.visual.rotation.set(0.05 + s2 * 0.02, 0, sw * 0.04);
+  } else {
+    // idle by the fire
+    m.walkU.uWalkPhase.value = 0.0;
+    m.phase = 0.0;
+    m.mat.color.copy(m.baseColor);
+    m.visual.position.y = 0;
+    m.visual.rotation.set(Math.sin(time * 0.8 + m.seedPhase) * 0.012, Math.sin(time * 0.5 + m.seedPhase * 2) * 0.08, Math.sin(time * 0.7 + m.seedPhase) * 0.014);
+  }
 }
 
 // ── Canvas-generated decal textures ──────────────────────────────────────────────────────────
@@ -1892,6 +2055,10 @@ export class World3D {
     this.baseDistance = 336;
     this.zoom = 1;
     this.zoomTarget = 1;
+    this.pan = new THREE.Vector2(0, 0);
+    this.panTarget = new THREE.Vector2(0, 0);
+    this.civilianMap = new Map();
+    this.civilianPool = new Map();
     this.mountains = null;
     this.shake = 0;
     this.time = 0;
@@ -2074,6 +2241,7 @@ export class World3D {
     const D = vSpan / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     this.baseDistance = D;
     this.camElev = THREE.MathUtils.degToRad(52);
+    this.clampPan();
     this.applyCamera(0);
     if (this.composer) {
       this.composer.setPixelRatio(dpr);
@@ -2087,19 +2255,53 @@ export class World3D {
   }
 
   setZoomDelta(delta) {
-    this.zoomTarget = Math.max(0.62, Math.min(1.75, this.zoomTarget * Math.exp(delta)));
+    this.zoomTarget = Math.max(0.34, Math.min(1.75, this.zoomTarget * Math.exp(delta)));
+    this.clampPan();
   }
-  resetZoom() { this.zoomTarget = 1; }
+  resetZoom() {
+    this.zoomTarget = 1;
+    this.panTarget.set(0, 0);
+    this.pan.set(0, 0);
+  }
+  panBy(dx, dz) {
+    this.panTarget.x += dx;
+    this.panTarget.y += dz;
+    this.clampPan();
+  }
+  panByScreen(dxPx, dyPx) {
+    // Drag the ground with the pointer: screen right = +X, screen down = +Z.
+    const hWorld = 2 * this.baseDistance * this.zoom * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const perPx = hWorld / Math.max(1, this.h);
+    this.panBy(-dxPx * perPx, -dyPx * perPx / Math.sin(this.camElev));
+  }
+  clampPan() {
+    const aspect = this.w / Math.max(1, this.h);
+    const vSpan = Math.max(206, 342 / aspect);
+    const z = Math.max(0.3, this.zoomTarget);
+    const halfX = (vSpan * z * aspect) * 0.5;
+    const halfZ = (vSpan * z * 0.5) / Math.sin(this.camElev || 0.9076);
+    const maxX = Math.max(0, 160 - halfX + 10);
+    const maxZ = Math.max(0, 92 - halfZ + 8);
+    this.panTarget.x = Math.max(-maxX, Math.min(maxX, this.panTarget.x));
+    this.panTarget.y = Math.max(-maxZ, Math.min(maxZ, this.panTarget.y));
+  }
   applyCamera(sh = 0) {
     const D = this.baseDistance * this.zoom;
-    const bx = 0, by = this.camTarget.y + D * Math.sin(this.camElev), bz = this.camTarget.z + D * Math.cos(this.camElev);
+    const tx = this.camTarget.x + this.pan.x, tz = this.camTarget.z + this.pan.y;
+    const bx = tx, by = this.camTarget.y + D * Math.sin(this.camElev), bz = tz + D * Math.cos(this.camElev);
     this.baseCamPos.set(bx, by, bz);
     this.camera.position.set(
       bx + (Math.random() - 0.5) * sh,
       by + (Math.random() - 0.5) * sh * 0.7,
       bz + (Math.random() - 0.5) * sh
     );
-    this.camera.lookAt(this.camTarget.x + (Math.random() - 0.5) * sh * 0.2, this.camTarget.y, this.camTarget.z);
+    this.camera.lookAt(tx + (Math.random() - 0.5) * sh * 0.2, this.camTarget.y, tz);
+    if (this.moon) {
+      // keep the moon's shadow frustum centred on the viewed part of the map
+      this.moon.position.set(-70 + this.pan.x, 120, -55 + this.pan.y);
+      this.moon.target.position.set(this.pan.x, 0, 5 + this.pan.y);
+      this.moon.target.updateMatrixWorld();
+    }
   }
 
   pickGround(clientX, clientY) {
@@ -2414,25 +2616,28 @@ export class World3D {
     let bossFound = false;
     for (const e of state.enemies) {
       used.add(e.id);
+      const variant = e.variant || 0;
+      const trait = e.trait ?? 1;
+      const poolKey = e.kind + ':' + variant + ':' + trait;
       let rec = this.activeZombies.get(e.id);
-      if (!rec || rec.kind !== e.kind) {
+      if (!rec || rec.key !== poolKey) {
         if (rec) { this.releaseZombie(e.id, rec); }
         let model;
-        const pool = this.zombiePool.get(e.kind) || [];
+        const pool = this.zombiePool.get(poolKey) || [];
         if (pool.length > 0) {
           model = pool.pop();
         } else {
-          model = createZombieModel(e.kind, e.id, this.mats);
+          model = createZombieModel(e.kind, e.id, this.mats, variant, trait);
         }
         model.root.visible = true;
         this.scene.add(model.root);
-        rec = { model, kind: e.kind, id: e.id };
+        rec = { model, kind: e.kind, key: poolKey, id: e.id };
         this.activeZombies.set(e.id, rec);
       }
       const m = rec.model;
       m.root.position.set(wx(e.x), 0, wz(e.y));
       m.root.rotation.y = yawForAngle(e.angle);
-      const freq = e.kind === 1 ? 0.26 : e.kind === 2 ? 0.289 : e.kind === 3 ? 0.308 : e.kind === 4 ? 0.322 : 0.28;
+      const freq = ZOMBIE_FREQ[e.kind] || 0.28;
       const phase = e.t * freq + (e.id % 97) * 1.91;
       m.update(phase, time, {});
       if (e.kind === 4) {
@@ -2450,10 +2655,58 @@ export class World3D {
   releaseZombie(id, rec) {
     this.scene.remove(rec.model.root);
     rec.model.root.visible = false;
-    const pool = this.zombiePool.get(rec.kind) || [];
+    const pool = this.zombiePool.get(rec.key) || [];
     pool.push(rec.model);
-    this.zombiePool.set(rec.kind, pool);
+    this.zombiePool.set(rec.key, pool);
     this.activeZombies.delete(id);
+  }
+
+  syncCivilians(state, time, dt) {
+    if (!state || !state.civilians) return;
+    const used = new Set();
+    for (const c of state.civilians) {
+      used.add(c.id);
+      let rec = this.civilianMap.get(c.id);
+      if (!rec || rec.variant !== c.variant) {
+        if (rec) {
+          this.scene.remove(rec.root);
+          const p0 = this.civilianPool.get(rec.variant) || [];
+          p0.push(rec);
+          this.civilianPool.set(rec.variant, p0);
+        }
+        const pool = this.civilianPool.get(c.variant) || [];
+        rec = pool.length > 0 ? pool.pop() : createCivilianModel(c.variant, c.id, this.mats);
+        rec.variant = c.variant;
+        rec.root.visible = true;
+        this.scene.add(rec.root);
+        this.civilianMap.set(c.id, rec);
+      }
+      updateCivilianModel(rec, c, time);
+    }
+    for (const [id, rec] of this.civilianMap) {
+      if (!used.has(id)) {
+        this.scene.remove(rec.root);
+        rec.root.visible = false;
+        const p = this.civilianPool.get(rec.variant) || [];
+        p.push(rec);
+        this.civilianPool.set(rec.variant, p);
+        this.civilianMap.delete(id);
+      }
+    }
+  }
+
+  eventInfect(ev) {
+    const X = wx(ev.x), Z = wz(ev.y);
+    this.spawnBurst(X, 2.0, Z, 4, { color: [0.55, 0.18, 0.14], speed: 2.2, life: 0.35, size: 0.55, gravity: -9 });
+    this.rings.spawn(X, Z, 2.4, 0xb03a2a, 0.4);
+  }
+
+  eventTurn(ev) {
+    const X = wx(ev.x), Z = wz(ev.y);
+    this.spawnBurst(X, 2.0, Z, 10, { color: [0.36, 0.1, 0.08], speed: 3.0, life: 0.5, size: 0.65, gravity: -10, colorJitter: true });
+    this.spawnSmoke(X, 1.4, Z, 3, { color: [0.3, 0.36, 0.24], size: 1.4, sizeEnd: 4.2, life: 1.1, alpha: 0.28, vy: 0.7 });
+    this.decals.spawn(X, Z, 1.7, 'blood', 0.6);
+    this.rings.spawn(X, Z, 4.0, 0xff7a42, 0.5);
   }
 
   syncProjectiles(state, time, dt) {
@@ -2662,8 +2915,11 @@ export class World3D {
         b.mats[1].opacity = 0.55 * k;
       }
     }
-    // smooth zoom + camera shake
+    // smooth zoom, pan + camera shake
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 11);
+    this.pan.x += (this.panTarget.x - this.pan.x) * Math.min(1, dt * 12);
+    this.pan.y += (this.panTarget.y - this.pan.y) * Math.min(1, dt * 12);
+    this.clampPan();
     this.applyCamera(this.shake * 1.1);
     if (this.flameMat) this.flameMat.uniforms.uTime.value = time;
   }

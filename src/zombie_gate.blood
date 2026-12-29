@@ -44,6 +44,20 @@ const CRYPT_KEEP: f64 = 44.0
 const CRYPT_AVOID: f64 = 62.0
 const CRYPT_AVOID2: f64 = 3844.0
 
+// Villagers warming themselves at the four outer campfires (mirrors CIVILIAN_FIRES in web/config.js).
+const CIV_FIRE_N: u64 = 4u64
+const CIV_FIRE_X: [f64; 4] = [236.0, 1044.0, 242.0, 1036.0]
+const CIV_FIRE_Y: [f64; 4] = [556.0, 556.0, 138.0, 132.0]
+const CIV_PER_FIRE: u64 = 3u64
+const CIV_SLOT_X: [f64; 12] = [-18.0, 16.0, 2.0, -16.0, 18.0, 2.0, -20.0, -10.0, 12.0, 18.0, -14.0, 10.0]
+const CIV_SLOT_Y: [f64; 12] = [8.0, 10.0, 19.0, 8.0, 10.0, 19.0, 4.0, 20.0, 17.0, -8.0, 14.0, 19.0]
+const CIV_FLEE_R2: f64 = 3844.0
+const CIV_BITE_R2: f64 = 144.0
+const CIV_FLEE_SPEED: f64 = 44.0
+const CIV_WALK_SPEED: f64 = 28.0
+const CIV_INFECT_TIME: f64 = 2.8
+const CIV_LEASH: f64 = 105.0
+
 // Event kinds
 const EV_SHOT: i32 = 1
 const EV_HIT: i32 = 2
@@ -61,6 +75,8 @@ const EV_VICTORY: i32 = 13
 const EV_DEFEAT: i32 = 14
 const EV_FROST_BURST: i32 = 15
 const EV_BOSS_ENTER: i32 = 16
+const EV_INFECT: i32 = 17
+const EV_TURN: i32 = 18
 
 // ── Data ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -84,6 +100,26 @@ struct Enemy {
     reward: i32,
     gate_dmg: i32,
     split_ok: bool,
+    trait: i32,
+    variant: i32,
+}
+
+@derive(Copy)
+struct Civilian {
+    id: u32,
+    alive: bool,
+    home: i32,
+    slot: i32,
+    variant: i32,
+    state: i32,
+    x: f64,
+    y: f64,
+    hx: f64,
+    hy: f64,
+    t: f64,
+    infect_t: f64,
+    infect_max: f64,
+    angle: f64,
 }
 
 @derive(Copy)
@@ -138,6 +174,7 @@ struct EnemyDef {
     speed: f64,
     reward: i32,
     gate_dmg: i32,
+    armor: f64,
 }
 
 @derive(Copy)
@@ -168,6 +205,7 @@ struct GameState {
     seq: u32,
     towers: Vec<Tower>,
     enemies: Vec<Enemy>,
+    civilians: Vec<Civilian>,
     projectiles: Vec<Projectile>,
     events: Vec<Event>,
     queue: Vec<u8>,
@@ -175,6 +213,7 @@ struct GameState {
     queue_idx: u64,
     spawn_timer: f64,
     next_id: u32,
+    next_civ_id: u32,
     next_proj_id: u32,
     boss_spawned: bool,
 }
@@ -219,11 +258,14 @@ fn emit(mut st: GameState, kind: i32, a: i32, b: i32, c: i32, x: f64, y: f64, z:
 
 fn enemy_def(kind: i32) -> EnemyDef {
     match kind {
-        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 15 },
-        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 12 },
-        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 50 },
-        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 28 },
-        _ => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 350 },
+        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 15, armor: 0.0 },
+        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 12, armor: 0.0 },
+        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 50, armor: 0.0 },
+        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 28, armor: 0.0 },
+        4 => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 350, armor: 0.0 },
+        5 => EnemyDef { hp: 32.0, speed: 86.0, reward: 10, gate_dmg: 10, armor: 0.0 },
+        6 => EnemyDef { hp: 46.0, speed: 44.0, reward: 8, gate_dmg: 16, armor: 0.0 },
+        _ => EnemyDef { hp: 120.0, speed: 34.0, reward: 20, gate_dmg: 34, armor: 0.25 },
     }
 }
 
@@ -304,6 +346,7 @@ fn reset_state(mut st: GameState, seed: u64) {
         i += 1
     }
     st.enemies.clear()
+    st.civilians.clear()
     st.projectiles.clear()
     st.events.clear()
     st.queue.clear()
@@ -311,8 +354,10 @@ fn reset_state(mut st: GameState, seed: u64) {
     st.queue_idx = 0
     st.spawn_timer = 0.0
     st.next_id = 1
+    st.next_civ_id = 1
     st.next_proj_id = 1
     st.boss_spawned = false
+    refill_civilians(mut st)
 }
 
 fn new_state(seed: u64) -> GameState {
@@ -331,6 +376,7 @@ fn new_state(seed: u64) -> GameState {
         seq: 0,
         towers: Vec.new(),
         enemies: Vec.new(),
+        civilians: Vec.new(),
         projectiles: Vec.new(),
         events: Vec.new(),
         queue: Vec.new(),
@@ -338,6 +384,7 @@ fn new_state(seed: u64) -> GameState {
         queue_idx: 0,
         spawn_timer: 0.0,
         next_id: 1,
+        next_civ_id: 1,
         next_proj_id: 1,
         boss_spawned: false,
     }
@@ -358,7 +405,19 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         return 0u32
     }
     let def = enemy_def(kind)
-    let hp = def.hp * wave_hp_scale(st.wave) * hp_mult
+    // Individual gait trait: 0 slow, 1 normal, 2 fast. Bosses keep a steady stride.
+    let roll = st.rng.unit()
+    let trait = if kind == 4 { 1 } else if roll < 0.26 { 0 } else if roll < 0.72 { 1 } else { 2 }
+    let tr_speed = if trait == 0 { 0.8 } else if trait == 2 { 1.3 } else { 1.0 }
+    let tr_hp = if trait == 0 { 1.12 } else if trait == 2 { 0.88 } else { 1.0 }
+    let variant = if kind == 0 {
+        if st.rng.unit() < 0.62 { 0 } else { 1 }
+    } else if kind == 6 {
+        st.rng.below(4u64).to_i32()
+    } else {
+        0
+    }
+    let hp = def.hp * wave_hp_scale(st.wave) * hp_mult * tr_hp
     let dist = std.f64.hypot(gx - x, gy - y)
     let norm = clamp_f64(dist / REF_DIST, 0.55, 1.75)
     let ang = std.f64.atan2(gy - y, gx - x)
@@ -370,7 +429,7 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         id: id,
         hp: hp,
         max_hp: hp,
-        speed: def.speed * speed_mult * norm,
+        speed: def.speed * speed_mult * norm * tr_speed,
         t: 0.0,
         x: x,
         y: y,
@@ -383,6 +442,8 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         reward: def.reward,
         gate_dmg: def.gate_dmg,
         split_ok: true,
+        trait: trait,
+        variant: variant,
     })
     id
 }
@@ -467,9 +528,10 @@ fn apply_damage(mut st: GameState, idx: u64, dmg: f64, src_kind: i32) {
     if idx >= st.enemies.len() { return }
     let e = st.enemies[idx]
     if !e.alive { return }
-    e.hp -= dmg
+    let eff = dmg * (1.0 - enemy_def(e.kind).armor)
+    e.hp -= eff
     e.flash_t = 0.16
-    let dmg_i = std.f64.round(dmg).to_i32()
+    let dmg_i = std.f64.round(eff).to_i32()
     emit(mut st, EV_HIT, src_kind, dmg_i, e.kind, e.x, e.y, 0.0, 0.0)
     if e.hp <= 0.0 {
         e.hp = 0.0
@@ -668,15 +730,15 @@ fn build_wave(mut st: GameState, wave: i32) {
     st.boss_spawned = false
     match wave {
         1 => { push_enemy_kinds(mut st, 0u8, 10) },
-        2 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 6) },
-        3 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 7); push_enemy_kinds(mut st, 2u8, 2) },
-        4 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 8); push_enemy_kinds(mut st, 3u8, 4) },
-        5 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 9); push_enemy_kinds(mut st, 2u8, 3); push_enemy_kinds(mut st, 3u8, 5) },
-        6 => { push_enemy_kinds(mut st, 0u8, 16); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 2u8, 4); push_enemy_kinds(mut st, 3u8, 6) },
-        7 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 15); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 6) },
-        8 => { push_enemy_kinds(mut st, 0u8, 18); push_enemy_kinds(mut st, 1u8, 14); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 8) },
-        9 => { push_enemy_kinds(mut st, 0u8, 16); push_enemy_kinds(mut st, 1u8, 20); push_enemy_kinds(mut st, 2u8, 8); push_enemy_kinds(mut st, 3u8, 10) },
-        _ => { push_enemy_kinds(mut st, 0u8, 18); push_enemy_kinds(mut st, 1u8, 16); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 8); push_enemy_kinds(mut st, 4u8, 1) },
+        2 => { push_enemy_kinds(mut st, 0u8, 11); push_enemy_kinds(mut st, 1u8, 6) },
+        3 => { push_enemy_kinds(mut st, 0u8, 11); push_enemy_kinds(mut st, 1u8, 6); push_enemy_kinds(mut st, 2u8, 2); push_enemy_kinds(mut st, 5u8, 3) },
+        4 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 7); push_enemy_kinds(mut st, 5u8, 4); push_enemy_kinds(mut st, 6u8, 3); push_enemy_kinds(mut st, 3u8, 4) },
+        5 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 8); push_enemy_kinds(mut st, 5u8, 5); push_enemy_kinds(mut st, 2u8, 3); push_enemy_kinds(mut st, 3u8, 4); push_enemy_kinds(mut st, 6u8, 4); push_enemy_kinds(mut st, 7u8, 1) },
+        6 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 10); push_enemy_kinds(mut st, 5u8, 6); push_enemy_kinds(mut st, 2u8, 4); push_enemy_kinds(mut st, 3u8, 5); push_enemy_kinds(mut st, 6u8, 5); push_enemy_kinds(mut st, 7u8, 2) },
+        7 => { push_enemy_kinds(mut st, 0u8, 10); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 5); push_enemy_kinds(mut st, 6u8, 6); push_enemy_kinds(mut st, 7u8, 3) },
+        8 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 7); push_enemy_kinds(mut st, 6u8, 7); push_enemy_kinds(mut st, 7u8, 4) },
+        9 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 16); push_enemy_kinds(mut st, 5u8, 10); push_enemy_kinds(mut st, 2u8, 7); push_enemy_kinds(mut st, 3u8, 8); push_enemy_kinds(mut st, 6u8, 8); push_enemy_kinds(mut st, 7u8, 5) },
+        _ => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 14); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 7); push_enemy_kinds(mut st, 6u8, 6); push_enemy_kinds(mut st, 7u8, 4); push_enemy_kinds(mut st, 4u8, 1) },
     }
     // Deterministic shuffle (Fisher–Yates) so waves mix, with the boss held back until ~22%.
     let n = st.queue.len()
@@ -741,6 +803,7 @@ fn start_wave(mut st: GameState) -> i32 {
     st.wave += 1
     st.phase = 1
     build_wave(mut st, st.wave)
+    refill_civilians(mut st)
     st.spawn_timer = 0.35
     emit(mut st, EV_WAVE_START, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
     0
@@ -770,6 +833,204 @@ fn compact_projectiles(mut st: GameState) {
         i += 1
     }
     st.projectiles = np
+}
+
+
+// ── Villagers at the outer campfires ──────────────────────────────────────────────────────────
+
+fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
+    let idx = home * CIV_PER_FIRE + slot
+    let hx = CIV_FIRE_X[home] + CIV_SLOT_X[idx]
+    let hy = CIV_FIRE_Y[home] + CIV_SLOT_Y[idx]
+    let id = st.next_civ_id
+    st.next_civ_id += 1
+    st.civilians.push(Civilian {
+        id: id,
+        alive: true,
+        home: home.to_i32(),
+        slot: slot.to_i32(),
+        variant: (idx % 4u64).to_i32(),
+        state: 0,
+        x: hx,
+        y: hy,
+        hx: hx,
+        hy: hy,
+        t: 0.0,
+        infect_t: 0.0,
+        infect_max: 0.0,
+        angle: std.f64.atan2(CIV_FIRE_Y[home] - hy, CIV_FIRE_X[home] - hx),
+    })
+    id
+}
+
+/// Make sure every campfire has its three villagers again (called on reset and at each new wave).
+fn refill_civilians(mut st: GameState) {
+    let home = 0u64
+    while home < CIV_FIRE_N {
+        let slot = 0u64
+        while slot < CIV_PER_FIRE {
+            let exists = false
+            let ci = 0u64
+            while ci < st.civilians.len() {
+                let c = st.civilians[ci]
+                if c.alive && c.home == home.to_i32() && c.slot == slot.to_i32() {
+                    exists = true
+                }
+                ci += 1
+            }
+            if !exists {
+                spawn_civilian(mut st, home, slot)
+            }
+            slot += 1
+        }
+        home += 1
+    }
+}
+
+fn compact_civilians(mut st: GameState) {
+    if st.civilians.len() < 24 {
+        return
+    }
+    let alive_n = 0u64
+    let n = st.civilians.len()
+    let i = 0u64
+    while i < n {
+        if st.civilians[i].alive { alive_n += 1 }
+        i += 1
+    }
+    if alive_n * 2 > n {
+        return
+    }
+    let nc: Vec<Civilian> = Vec.new()
+    i = 0
+    while i < n {
+        let c = st.civilians[i]
+        if c.alive { nc.push(c) }
+        i += 1
+    }
+    st.civilians = nc
+}
+
+/// Villagers warm themselves at the fire, flee nearby zombies, get bitten and turn into walkers.
+fn update_civilians(mut st: GameState, dt: f64) {
+    let i = 0u64
+    while i < st.civilians.len() {
+        let civ = st.civilians[i]
+        if civ.alive {
+            if civ.state == 2 {
+                civ.infect_t -= dt
+                if civ.infect_t <= 0.0 {
+                    civ.alive = false
+                    let ang = std.f64.atan2(civ.y - CASTLE_Y, civ.x - CASTLE_X) + (st.rng.unit() - 0.5) * 0.7
+                    let gr = wall_contact_radius(ang)
+                    let gx = CASTLE_X + std.f64.cos(ang) * gr
+                    let gy = CASTLE_Y + std.f64.sin(ang) * gr
+                    let nid = spawn_enemy_at(mut st, 6, civ.x, civ.y, gx, gy, 1.0, 1.0)
+                    if nid != 0u32 {
+                        let ni = st.enemies.len() - 1
+                        let ne = st.enemies[ni]
+                        ne.variant = civ.variant
+                        ne.reward = 5
+                        st.enemies[ni] = ne
+                    }
+                    emit(mut st, EV_TURN, civ.variant, nid.to_i32(), 0, civ.x, civ.y, 0.0, 0.0)
+                }
+                st.civilians[i] = civ
+            } else {
+                let near_d2 = 1.0e18
+                let nx = 0.0
+                let ny = 0.0
+                let en = st.enemies.len()
+                let j = 0u64
+                while j < en {
+                    let e = st.enemies[j]
+                    if e.alive {
+                        let d2 = dist2(civ.x, civ.y, e.x, e.y)
+                        if d2 < near_d2 {
+                            near_d2 = d2
+                            nx = e.x
+                            ny = e.y
+                        }
+                    }
+                    j += 1
+                }
+                if near_d2 < CIV_BITE_R2 {
+                    civ.state = 2
+                    civ.infect_max = CIV_INFECT_TIME
+                    civ.infect_t = CIV_INFECT_TIME
+                    civ.angle = std.f64.atan2(ny - civ.y, nx - civ.x)
+                    emit(mut st, EV_INFECT, civ.variant, 0, 0, civ.x, civ.y, 0.0, 0.0)
+                } else if near_d2 < CIV_FLEE_R2 {
+                    // flee away from the nearest threat, but stay leashed near the campfire
+                    let ddx = civ.x - nx
+                    let ddy = civ.y - ny
+                    let dl = std.f64.hypot(ddx, ddy)
+                    let vx = if dl > 0.001 { ddx / dl } else { 1.0 }
+                    let vy = if dl > 0.001 { ddy / dl } else { 0.0 }
+                    let hdx = civ.hx - civ.x
+                    let hdy = civ.hy - civ.y
+                    let hd = std.f64.hypot(hdx, hdy)
+                    if hd > CIV_LEASH {
+                        vx = hdx / hd
+                        vy = hdy / hd
+                    }
+                    let step = CIV_FLEE_SPEED * dt
+                    civ.x = clamp_f64(civ.x + vx * step, 30.0, 1250.0)
+                    civ.y = clamp_f64(civ.y + vy * step, 30.0, 690.0)
+                    // never flee into the castle wall
+                    let cdx = civ.x - CASTLE_X
+                    let cdy = civ.y - CASTLE_Y
+                    let cd = std.f64.hypot(cdx, cdy)
+                    if cd > 0.001 && cd < 222.0 {
+                        civ.x = CASTLE_X + cdx / cd * 222.0
+                        civ.y = CASTLE_Y + cdy / cd * 222.0
+                    }
+                    civ.t += step
+                    civ.angle = std.f64.atan2(vy, vx)
+                    civ.state = 1
+                } else if civ.state == 1 {
+                    // threat gone: walk back to the fire
+                    let hdx = civ.hx - civ.x
+                    let hdy = civ.hy - civ.y
+                    let hd = std.f64.hypot(hdx, hdy)
+                    if hd < 4.0 {
+                        civ.x = civ.hx
+                        civ.y = civ.hy
+                        civ.state = 0
+                        civ.angle = std.f64.atan2(CIV_FIRE_Y[civ.home.to_u64()] - civ.hy, CIV_FIRE_X[civ.home.to_u64()] - civ.hx)
+                    } else {
+                        let step = if CIV_WALK_SPEED * dt > hd { hd } else { CIV_WALK_SPEED * dt }
+                        civ.x += hdx / hd * step
+                        civ.y += hdy / hd * step
+                        civ.t += step
+                        civ.angle = std.f64.atan2(hdy, hdx)
+                    }
+                } else {
+                    civ.angle = std.f64.atan2(CIV_FIRE_Y[civ.home.to_u64()] - civ.y, CIV_FIRE_X[civ.home.to_u64()] - civ.x)
+                }
+                // bite check after moving
+                if civ.state != 2 {
+                    let en2 = st.enemies.len()
+                    let j2 = 0u64
+                    while j2 < en2 {
+                        let e = st.enemies[j2]
+                        if e.alive && dist2(civ.x, civ.y, e.x, e.y) <= CIV_BITE_R2 {
+                            civ.state = 2
+                            civ.infect_max = CIV_INFECT_TIME
+                            civ.infect_t = CIV_INFECT_TIME
+                            civ.angle = std.f64.atan2(e.y - civ.y, e.x - civ.x)
+                            emit(mut st, EV_INFECT, civ.variant, 0, 0, civ.x, civ.y, 0.0, 0.0)
+                            j2 = en2
+                        }
+                        j2 += 1
+                    }
+                }
+                st.civilians[i] = civ
+            }
+        }
+        i += 1
+    }
+    compact_civilians(mut st)
 }
 
 fn tick(mut st: GameState, dt: f64) {
@@ -979,6 +1240,10 @@ fn tick(mut st: GameState, dt: f64) {
         i += 1
     }
 
+    if st.phase != 3 {
+        update_civilians(mut st, dt)
+    }
+
     // Projectiles
     let pi = 0u64
     while pi < st.projectiles.len() && st.phase != 3 {
@@ -1144,6 +1409,16 @@ fn count_alive_vec_enemies(st: GameState) -> u64 {
     c
 }
 
+fn count_alive_civ(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.civilians.len() {
+        if st.civilians[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
 fn count_alive_proj(st: GameState) -> u64 {
     let c = 0u64
     let i = 0u64
@@ -1162,9 +1437,10 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
     let evn = st.events.len()
     let en = count_alive_vec_enemies(st)
     let pn = count_alive_proj(st)
+    let civn = count_alive_civ(st)
     let header_bytes = 20u64 * 4u64
     let tower_bytes = PAD_N * 24u64
-    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64
+    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64 + civn * 40u64
     if out.len < needed {
         return -2
     }
@@ -1190,7 +1466,7 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
     put_u32(mut out, off, PAD_N.to_u32()); off += 4u64
     put_u32(mut out, off, st.wave.to_u32()); off += 4u64 // for wave-complete ratio
     put_u32(mut out, off, if st.boss_spawned { 1u32 } else { 0u32 }); off += 4u64
-    put_u32(mut out, off, 0u32); off += 4u64
+    put_u32(mut out, off, civn.to_u32()); off += 4u64
 
     // Towers (pad order)
     let ti = 0u64
@@ -1246,8 +1522,8 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
             put_u32(mut out, off, enc_scale(e.flash_t, 1000.0)); off += 4u64
             put_u32(mut out, off, e.reward.to_u32()); off += 4u64
             put_u32(mut out, off, e.gate_dmg.to_u32()); off += 4u64
-            put_u32(mut out, off, 0u32); off += 4u64
-            put_u32(mut out, off, 0u32); off += 4u64
+            put_u32(mut out, off, e.trait.to_u32()); off += 4u64
+            put_u32(mut out, off, e.variant.to_u32()); off += 4u64
             put_u32(mut out, off, 0u32); off += 4u64
         }
         i += 1
@@ -1272,6 +1548,25 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
             put_u32(mut out, off, 0u32); off += 4u64
         }
         pi += 1
+    }
+
+    // Civilians
+    let cv = 0u64
+    while cv < st.civilians.len() {
+        let c = st.civilians[cv]
+        if c.alive {
+            put_u32(mut out, off, c.id); off += 4u64
+            put_u32(mut out, off, (c.variant + c.state * 8).to_u32()); off += 4u64
+            put_u32(mut out, off, enc_pos(c.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(c.y)); off += 4u64
+            put_u32(mut out, off, enc_angle(c.angle)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.t, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.infect_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.infect_max, 1000.0)); off += 4u64
+            put_u32(mut out, off, c.state.to_u32()); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        cv += 1
     }
 
     st.events.clear()
@@ -1560,4 +1855,78 @@ test "zombies slide around pads and crypts and hit the wall at its surface" {
         ei += 1
     }
     assert hit_ok
+}
+
+test "zombies roll slow, normal and fast gait traits" {
+    let st = new_state(31u64)
+    let i = 0u64
+    let n = 0u64
+    let slow = 0u64
+    let normal = 0u64
+    let fast = 0u64
+    let mut_slow_min = 1.0e9
+    while i < 60u64 {
+        let id = spawn_wave_enemy(mut st, 0)
+        assert id != 0u32
+        let e = st.enemies[st.enemies.len() - 1]
+        if e.trait == 0 { slow += 1 } else if e.trait == 2 { fast += 1 } else { normal += 1 }
+        if e.speed < mut_slow_min { mut_slow_min = e.speed }
+        i += 1
+    }
+    assert slow > 0u64 && fast > 0u64 && normal > 0u64
+    assert mut_slow_min < 36.0
+    n += 1
+    assert n == 1u64
+}
+
+test "armed fallen guards shrug off part of each hit" {
+    let st = new_state(32u64)
+    let id = spawn_enemy_at(mut st, 7, 500.0, 350.0, 462.0, 350.0, 1.0, 1.0)
+    assert id != 0u32
+    let idx = st.enemies.len() - 1
+    let hp0 = st.enemies[idx].hp
+    apply_damage(mut st, idx, 40.0, 0)
+    let lost = hp0 - st.enemies[idx].hp
+    assert lost > 29.0 && lost < 31.0
+}
+
+test "villagers gather at the fires, get bitten and turn into walkers" {
+    let st = new_state(33u64)
+    assert st.civilians.len() == 12u64
+    let c0 = st.civilians[0]
+    assert c0.state == 0
+    // spawn a walker right on top of the first villager
+    let id = spawn_enemy_at(mut st, 0, c0.x + 3.0, c0.y, 470.0, 420.0, 1.0, 1.0)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let c1 = st.civilians[0]
+    assert c1.state == 2 && c1.infect_t > 0.0
+    let infected_ev = st.events.len() > 0u64
+    assert infected_ev
+    // keep ticking until the infection finishes and the walker rises
+    let steps = 0u64
+    while steps < 400u64 && st.civilians[0].alive {
+        tick(mut st, 0.05)
+        steps += 1
+    }
+    assert !st.civilians[0].alive
+    let mut_turned = 0u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        let e = st.enemies[i]
+        if e.alive && e.kind == 6 && e.variant == c0.variant {
+            mut_turned += 1
+        }
+        i += 1
+    }
+    assert mut_turned >= 1u64
+}
+
+test "snapshot carries villagers, traits and variants" {
+    let st = new_state(34u64)
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
+    let n = encode_snapshot(mut st, mut out)
+    assert n > 0
+    assert std.bytes.load_u32_le(out, 76u64) == 12u32
 }

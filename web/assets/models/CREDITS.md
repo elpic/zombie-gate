@@ -11,6 +11,10 @@ No attribution is required; sources are recorded here for provenance.
 | `zombie_worker.glb` | https://mint.gg/free-3d-models/zombie-office-worker | Zombie Office Worker — walker variant; display plinth stripped at load |
 | `zombie_crawler.glb` | https://mint.gg/free-3d-models/crawling-zombie | Crawling Zombie — fast crawler enemy |
 | `undead_knight.glb` | https://mint.gg/free-3d-models/armored-skeleton-knight | Armored Skeleton Knight — Gatebreaker boss |
+| `medieval_peasant.glb` | https://mint.gg/free-3d-models/medieval-peasant-woman | Medieval Peasant Woman — villager & Turned variant |
+| `medieval_monk.glb` | https://mint.gg/free-3d-models/medieval-monk-in-brown-robe | Medieval Monk in Brown Robe — villager & Turned variant |
+| `medieval_guard.glb` | https://mint.gg/free-3d-models/medieval-town-guard | Medieval Town Guard — villager, Fallen Guard & Turned variant (plinth stripped at load) |
+| `shepherd.glb` | https://mint.gg/free-3d-models/shepherd-character | Shepherd Character — villager & Turned variant |
 
 At runtime `loadZombieModels()` in `web/world3d.js` downscales the embedded textures, strips the
 worker's plinth, and derives the brute/bloater geometry variants via vertex deformation.

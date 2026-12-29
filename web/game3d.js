@@ -27,11 +27,15 @@ let panelKey = '';
 let waveCleared = false;
 let texts = [];
 let nextFxSeed = 1;
+let civTurnToastAt = -10;
+const heldKeys = new Set();
+let dragPan = null;
+let touchPan = null;
 
 const EV = {
   SHOT: 1, HIT: 2, DIE: 3, EXPLOSION: 4, GATE_HIT: 5, WAVE_START: 6, WAVE_CLEAR: 7,
   BUILD: 8, UPGRADE: 9, SELL: 10, LIGHTNING: 11, SPLIT: 12, VICTORY: 13, DEFEAT: 14,
-  FROST_BURST: 15, BOSS_ENTER: 16,
+  FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
 
@@ -119,7 +123,7 @@ function readSnapshot() {
     magic: u[0], version: u[1], seq: u[2], timeMs: u[3], phase: u[4], wave: u[5],
     gold: u[6], gateHp: u[7], gateMax: u[8], kills: u[9], score: u[10],
     aliveCount: u[11], spawnRemaining: u[12], waveTotal: u[13], evCount: u[14],
-    projCount: u[15], padCount: u[16], bossSpawned: u[18],
+    projCount: u[15], padCount: u[16], bossSpawned: u[18], civCount: u[19],
   };
   let o = 20;
   const towers = [];
@@ -147,6 +151,7 @@ function readSnapshot() {
       hp: u[o + 5] / 16, maxHp: u[o + 6] / 16,
       angle: (u[o + 7] / 65536) * Math.PI * 2, t: u[o + 8] / 32,
       slowMs: u[o + 9], flashMs: u[o + 10], reward: u[o + 11], gateDmg: u[o + 12],
+      trait: u[o + 13], variant: u[o + 14],
     });
     o += 16;
   }
@@ -160,7 +165,19 @@ function readSnapshot() {
     });
     o += 12;
   }
-  return { header, towers, events, enemies, projectiles };
+  const civilians = [];
+  for (let i = 0; i < header.civCount; i++) {
+    const packed = u[o + 1];
+    civilians.push({
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7,
+      x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
+      angle: (u[o + 4] / 65536) * Math.PI * 2,
+      t: u[o + 5] / 32,
+      infectT: u[o + 6] / 1000, infectMax: u[o + 7] / 1000,
+    });
+    o += 10;
+  }
+  return { header, towers, events, enemies, projectiles, civilians };
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────────────────────
@@ -252,9 +269,25 @@ function handleEvent(ev) {
       if (src !== 1) audio.play('hit');
       if (dmg > 0 && (src >= 1 || fxRand() < 0.24)) {
         const big = dmg >= 35;
-        addText(ev.x, ev.y, ekind === 2 ? 6.9 : ekind === 4 ? 7.6 : 4.6, String(dmg),
+        addText(ev.x, ev.y, ekind === 2 ? 6.9 : ekind === 4 ? 7.6 : ekind === 7 ? 6.2 : 4.6, String(dmg),
           src === 2 ? '#aee8ff' : src === 3 ? '#c9d4ff' : src === 1 ? '#ffbf7a' : '#f2e6c8',
           big ? 13 : 10.5, big ? 0.95 : 0.7);
+      }
+      break;
+    }
+    case EV.INFECT: {
+      world.eventInfect(ev);
+      audio.play('hit');
+      addText(ev.x, ev.y, 6.9, 'BITTEN', '#ff8a6a', 10.5, 0.95);
+      break;
+    }
+    case EV.TURN: {
+      world.eventTurn(ev);
+      audio.play('die');
+      addText(ev.x, ev.y, 7.1, 'TURNED', '#ffb066', 13, 1.25);
+      if (realTime - civTurnToastAt > 2.4) {
+        civTurnToastAt = realTime;
+        toast('A villager has turned!');
       }
       break;
     }
@@ -263,7 +296,7 @@ function handleEvent(ev) {
       world.eventDie(ev);
       if (kind === 4) { audio.play('boss'); toast('Gatebreaker has fallen!'); }
       else audio.play(kind === 3 ? 'splat' : 'die');
-      addText(ev.x, ev.y, kind === 4 ? 8.1 : 5.9, '+' + reward, '#ffd77a', kind === 4 ? 16 : 11, kind === 4 ? 1.5 : 0.9);
+      addText(ev.x, ev.y, kind === 4 ? 8.1 : (kind === 2 || kind === 7) ? 6.2 : 5.9, '+' + reward, '#ffd77a', kind === 4 ? 16 : 11, kind === 4 ? 1.5 : 0.9);
       break;
     }
     case EV.EXPLOSION: {
@@ -284,8 +317,8 @@ function handleEvent(ev) {
       const w = ev.a;
       waveCleared = false;
       const subs = {
-        1: 'The graveyard stirs', 2: 'Crawlers in the mist', 3: 'Brutes at the treeline',
-        4: 'Something bloated approaches', 5: 'Hold the walls', 6: 'The horde grows',
+        1: 'The graveyard stirs', 2: 'Crawlers in the mist', 3: 'Sprinters on the wind',
+        4: 'The villagers are turning', 5: 'Brutes and fallen guards', 6: 'The horde grows',
         7: 'No quarter', 8: 'They are everywhere', 9: 'One last breath', 10: 'The Gatebreaker comes',
       };
       announce('WAVE ' + w, subs[w] || 'They are coming', w >= 10 || w === 5, 2.1);
@@ -436,6 +469,7 @@ function onClick(e) {
 }
 function onKey(e) {
   const k = e.key;
+  if (k.startsWith('Arrow')) e.preventDefault();
   if (k === 'Escape') {
     if (helpOpen) { toggleHelp(false); return; }
     if (buildKind >= 0) { buildKind = -1; return; }
@@ -514,14 +548,14 @@ function drawOverlay(time) {
   if (!started || !world) return;
 
   // enemy health bars
-  const hs = [6.2, 5.8, 7.2, 6.6, 8.3];
+  const hs = [6.2, 5.8, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
   for (const e of state.enemies) {
     if (e.hp >= e.maxHp - 0.01 && e.kind !== 4) continue;
     const hWorld = (hs[e.kind] || 6) * 1.02 + 1.13;
     const p = world.project(e.x, e.y, hWorld);
     if (!p.visible) continue;
     const boss = e.kind === 4;
-    const bw = boss ? 46 : e.kind === 2 ? 34 : e.kind === 3 ? 32 : 24;
+    const bw = boss ? 46 : e.kind === 2 ? 34 : e.kind === 3 ? 32 : e.kind === 7 ? 32 : 24;
     const bh = boss ? 4 : 3;
     const bx = p.x - bw / 2, by = p.y;
     const ratio = Math.max(0, Math.min(1, e.hp / e.maxHp));
@@ -538,6 +572,24 @@ function drawOverlay(time) {
       ctx.strokeStyle = 'rgba(140,220,255,0.8)'; ctx.lineWidth = 1;
       rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  // infected villager countdown bars
+  for (const c of state.civilians || []) {
+    if (c.state !== 2) continue;
+    const p = world.project(c.x, c.y, 6.75);
+    if (!p.visible) continue;
+    const bw = 24, bh = 3;
+    const bx = p.x - bw / 2, by = p.y;
+    const ratio = Math.max(0, Math.min(1, 1 - c.infectT / Math.max(0.01, c.infectMax)));
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,5,8,0.78)';
+    rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.fill();
+    const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+    grad.addColorStop(0, '#6d8f3a'); grad.addColorStop(0.6, '#c9b24a'); grad.addColorStop(1, '#e04a2a');
+    ctx.fillStyle = grad;
+    rr(ctx, bx, by, Math.max(1, bw * ratio), bh, 1.5); ctx.fill();
     ctx.restore();
   }
 
@@ -596,6 +648,12 @@ function updateDOM() {
   $('gateText').textContent = `${h.gateHp} / ${h.gateMax}`;
   $('killsText').textContent = `${h.kills} slain`;
   $('scoreText').textContent = `${h.score} pts`;
+  const civEl = $('civText');
+  if (civEl) {
+    const n = (state.civilians || []).length;
+    civEl.textContent = n === 0 ? 'no villagers left' : `${n} villager${n === 1 ? '' : 's'}`;
+    civEl.style.color = n === 0 ? '#c96a5a' : '';
+  }
   $('waveLabel').textContent = `WAVE ${Math.min(WAVES, Math.max(1, h.wave === 0 ? 1 : h.wave))} / ${WAVES}`;
   let phaseTxt = 'Prepare your defenses';
   let progress = 0;
@@ -765,11 +823,25 @@ function frame(ts) {
     if (endTimer <= 0) endGameScreen();
   }
 
+  // camera pan from held keys (WASD / arrows)
+  if (started && !paused && !helpOpen && !dragPan) {
+    let px = 0, pz = 0;
+    if (heldKeys.has('ArrowLeft') || heldKeys.has('a') || heldKeys.has('A')) px -= 1;
+    if (heldKeys.has('ArrowRight') || heldKeys.has('d') || heldKeys.has('D')) px += 1;
+    if (heldKeys.has('ArrowUp') || heldKeys.has('w') || heldKeys.has('W')) pz -= 1;
+    if (heldKeys.has('ArrowDown') || ((heldKeys.has('s') || heldKeys.has('S')) && selectedPad < 0)) pz += 1;
+    if (px || pz) {
+      const l = Math.hypot(px, pz) || 1;
+      const spd = 150 * Math.max(0.3, world.zoom) * dt;
+      world.panBy((px / l) * spd, (pz / l) * spd);
+    }
+  }
   world.hoverPad = hoverPad;
   world.selectedPad = selectedPad;
   world.buildKind = buildKind;
   world.syncTowers(state, realTime, fxDt);
   world.syncZombies(state, realTime, fxDt);
+  world.syncCivilians(state, realTime, fxDt);
   world.syncProjectiles(state, realTime, fxDt);
   world.update(dt, fxDt, realTime, state);
   world.render();
@@ -797,6 +869,10 @@ async function boot() {
   canvas.addEventListener('touchstart', (e) => {
     if (e.touches.length === 2) {
       pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      touchPan = null;
+    } else if (e.touches.length === 1) {
+      pinchDist = 0;
+      touchPan = { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: 0 };
     }
   }, { passive: true });
   canvas.addEventListener('touchmove', (e) => {
@@ -805,14 +881,52 @@ async function boot() {
       const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
       if (pinchDist > 0 && d > 0) world.setZoomDelta(Math.log(pinchDist / d));
       pinchDist = d;
+    } else if (e.touches.length === 1 && touchPan && started && !helpOpen) {
+      const t = e.touches[0];
+      const dx = t.clientX - touchPan.x, dy = t.clientY - touchPan.y;
+      if (touchPan.moved || Math.hypot(dx, dy) >= 7) {
+        e.preventDefault();
+        touchPan.moved = 1;
+        world.panByScreen(dx, dy);
+        touchPan.x = t.clientX; touchPan.y = t.clientY;
+      }
     }
   }, { passive: false });
-  canvas.addEventListener('touchend', () => { pinchDist = 0; });
-  window.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('touchend', (e) => {
+    pinchDist = 0;
+    if (touchPan && !touchPan.moved && e.changedTouches.length) {
+      const t = e.changedTouches[0];
+      onClick({ clientX: t.clientX, clientY: t.clientY });
+    }
+    touchPan = null;
+  });
+  window.addEventListener('mousemove', (e) => {
+    onMouseMove(e);
+    if (!dragPan) return;
+    const dx = e.clientX - dragPan.x, dy = e.clientY - dragPan.y;
+    if (!dragPan.moved && Math.hypot(dx, dy) < 4) return;
+    dragPan.moved = 1;
+    if (e.buttons === 0) { dragPan = null; return; }
+    if (started && !helpOpen) world.panByScreen(dx, dy);
+    dragPan.x = e.clientX; dragPan.y = e.clientY;
+  });
   window.addEventListener('mouseleave', () => { mouse.inside = false; });
-  canvas.addEventListener('mousedown', (e) => { if (e.button === 0) onClick(e); });
-  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); buildKind = -1; selectedPad = -1; });
-  window.addEventListener('keydown', onKey);
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0 || e.button === 1 || e.button === 2) {
+      dragPan = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
+      if (e.button === 2) buildKind = -1;
+    }
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (!dragPan) return;
+    const d = dragPan;
+    dragPan = null;
+    if (d.button === 0 && !d.moved) onClick(e);
+  });
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!started) { buildKind = -1; selectedPad = -1; } });
+  window.addEventListener('keydown', (e) => { heldKeys.add(e.key); onKey(e); });
+  window.addEventListener('keyup', (e) => { heldKeys.delete(e.key); });
+  window.addEventListener('blur', () => { heldKeys.clear(); dragPan = null; touchPan = null; });
   $('btnStart').addEventListener('click', startGame);
   $('btnWave').addEventListener('click', () => { audio.init(); cmdStartWave(); });
   $('btnAgain').addEventListener('click', () => { started = true; document.body.classList.add('playing'); resetGame(); });
