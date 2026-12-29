@@ -55,6 +55,8 @@ const CIV_SLOT_X: [f64; 12] = [-12.0, 4.0, 14.0, -2.0, 26.0, -22.0, -18.0, -25.0
 const CIV_SLOT_Y: [f64; 12] = [-6.0, -13.0, 2.0, 13.0, 22.0, 8.0, -16.0, -10.0, -24.0, 24.0, -12.0, 9.0]
 const CIV_SLOT_POSE: [i32; 12] = [1, 1, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0]  // 0 stand, 1 sit, 2 lie
 const CIV_FACE_SLOT: [i32; 12] = [-1, -1, -1, -1, -2, -2, 7, 6, -1, -1, -1, -1]
+const CIV_SLOT_VARIANTS: [i32; 12] = [0, 1, 2, 3, 2, 1, 0, 3, 2, 1, 0, 3]  // peasant, monk, guard, shepherd
+const CIV_SLOT_WEAPON: [i32; 12] = [0, 0, 0, 0, 3, 0, 1, 2, 3, 0, 1, 2]    // 0 none, 1 club, 2 staff, 3 spear
 const CIV_WATCH_SLOT: u64 = 4u64
 const CIV_SLEEP_SLOT: u64 = 5u64
 const CIV_FLEE_R2: f64 = 3844.0   // a normal villager notices the dead within 62 px
@@ -68,6 +70,18 @@ const CIV_FEED_TIME: f64 = 3.4   // seconds spent feeding on a bitten villager
 const CIV_WALK_SPEED: f64 = 28.0
 const CIV_INFECT_TIME: f64 = 2.8
 const CIV_AGGRO_R2: f64 = 16900.0 // zombies chase awake villagers within 130 px, then go back to the castle
+const CIV_ENGAGE_R2: f64 = 2116.0  // armed villagers turn on zombies within 46 px
+const CIV_KNOCKBACK: f64 = 13.0
+const CIV_STUN_TIME: f64 = 0.6
+
+// Destructible perimeter: 8 wooden gate doors (even index) and 8 stone wall stretches (odd index).
+const WALL_SEG_N: u64 = 16u64
+const SEG_ARC: f64 = 0.39269908169872414 // 2*pi / 16
+const KEEP_R: f64 = 74.0
+const GATE_SEG_HP: f64 = 180.0
+const WALL_SEG_HP: f64 = 280.0
+const WALL_ATK_CD: f64 = 1.15
+const KEEP_ATK_CD: f64 = 2.6
 
 // Event kinds
 const EV_SHOT: i32 = 1
@@ -89,8 +103,19 @@ const EV_BOSS_ENTER: i32 = 16
 const EV_INFECT: i32 = 17
 const EV_TURN: i32 = 18
 const EV_PANIC: i32 = 19
+const EV_SWING: i32 = 20
+const EV_WALL_BREAK: i32 = 21
+const EV_WALL_HIT: i32 = 22
 
 // ── Data ───────────────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+struct WallSeg {
+    hp: f64,
+    max_hp: f64,
+    kind: i32,
+    alive: bool,
+}
 
 @derive(Copy)
 struct Enemy {
@@ -108,7 +133,13 @@ struct Enemy {
     wgx: f64,
     wgy: f64,
     hunting: bool,
+    inside: bool,
+    through: bool,
+    attacking: bool,
+    seg: i32,
+    atk_cd: f64,
     feed_t: f64,
+    stun_t: f64,
     angle: f64,
     slow_t: f64,
     slow_factor: f64,
@@ -128,6 +159,7 @@ struct Civilian {
     slot: i32,
     role: i32,
     pose: i32,
+    weapon: i32,
     variant: i32,
     state: i32,
     x: f64,
@@ -136,6 +168,7 @@ struct Civilian {
     hy: f64,
     t: f64,
     calm_t: f64,
+    atk_cd: f64,
     infect_t: f64,
     infect_max: f64,
     angle: f64,
@@ -225,6 +258,7 @@ struct GameState {
     towers: Vec<Tower>,
     enemies: Vec<Enemy>,
     civilians: Vec<Civilian>,
+    wall_segs: Vec<WallSeg>,
     projectiles: Vec<Projectile>,
     events: Vec<Event>,
     queue: Vec<u8>,
@@ -277,14 +311,14 @@ fn emit(mut st: GameState, kind: i32, a: i32, b: i32, c: i32, x: f64, y: f64, z:
 
 fn enemy_def(kind: i32) -> EnemyDef {
     match kind {
-        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 15, armor: 0.0 },
-        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 12, armor: 0.0 },
-        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 50, armor: 0.0 },
-        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 28, armor: 0.0 },
-        4 => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 350, armor: 0.0 },
-        5 => EnemyDef { hp: 32.0, speed: 86.0, reward: 10, gate_dmg: 10, armor: 0.0 },
-        6 => EnemyDef { hp: 46.0, speed: 44.0, reward: 8, gate_dmg: 16, armor: 0.0 },
-        _ => EnemyDef { hp: 120.0, speed: 34.0, reward: 20, gate_dmg: 34, armor: 0.25 },
+        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 6, armor: 0.0 },
+        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 5, armor: 0.0 },
+        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 18, armor: 0.0 },
+        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 10, armor: 0.0 },
+        4 => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 60, armor: 0.0 },
+        5 => EnemyDef { hp: 32.0, speed: 86.0, reward: 10, gate_dmg: 4, armor: 0.0 },
+        6 => EnemyDef { hp: 46.0, speed: 44.0, reward: 8, gate_dmg: 6, armor: 0.0 },
+        _ => EnemyDef { hp: 120.0, speed: 34.0, reward: 20, gate_dmg: 12, armor: 0.25 },
     }
 }
 
@@ -376,6 +410,14 @@ fn reset_state(mut st: GameState, seed: u64) {
     st.next_civ_id = 1
     st.next_proj_id = 1
     st.boss_spawned = false
+    st.wall_segs.clear()
+    let ws = 0u64
+    while ws < WALL_SEG_N {
+        let wk = if ws % 2u64 == 0u64 { 0 } else { 1 }
+        let whp = if wk == 0 { GATE_SEG_HP } else { WALL_SEG_HP }
+        st.wall_segs.push(WallSeg { hp: whp, max_hp: whp, kind: wk, alive: true })
+        ws += 1
+    }
     refill_civilians(mut st)
 }
 
@@ -396,6 +438,7 @@ fn new_state(seed: u64) -> GameState {
         towers: Vec.new(),
         enemies: Vec.new(),
         civilians: Vec.new(),
+        wall_segs: Vec.new(),
         projectiles: Vec.new(),
         events: Vec.new(),
         queue: Vec.new(),
@@ -437,6 +480,9 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         0
     }
     let hp = def.hp * wave_hp_scale(st.wave) * hp_mult * tr_hp
+    let gang = std.f64.atan2(gy - CASTLE_Y, gx - CASTLE_X)
+    let gnorm = if gang < 0.0 { gang + 6.283185307179586 } else { gang }
+    let seg = (std.f64.round(gnorm / SEG_ARC).to_u64() % WALL_SEG_N).to_i32()
     let dist = std.f64.hypot(gx - x, gy - y)
     let norm = clamp_f64(dist / REF_DIST, 0.55, 1.75)
     let ang = std.f64.atan2(gy - y, gx - x)
@@ -457,7 +503,13 @@ fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64
         wgx: gx,
         wgy: gy,
         hunting: false,
+        inside: false,
+        through: false,
+        attacking: false,
+        seg: seg,
+        atk_cd: 0.0,
         feed_t: 0.0,
+        stun_t: 0.0,
         angle: ang,
         slow_t: 0.0,
         slow_factor: 1.0,
@@ -522,7 +574,8 @@ fn find_target(st: GameState, x: f64, y: f64, range: f64) -> i32 {
         let e = st.enemies[i]
         if e.alive {
             let d2 = dist2(x, y, e.x, e.y)
-            if d2 <= r2 {
+            // intruders inside the walls are in range of every tower: the keep is the last defence
+            if d2 <= r2 || e.inside {
                 let dc = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
                 if best < 0 || dc < best_dc {
                     best = i.to_i32()
@@ -861,6 +914,16 @@ fn compact_projectiles(mut st: GameState) {
 
 // ── Villagers at the outer campfires ──────────────────────────────────────────────────────────
 
+fn weapon_reach(w: i32) -> f64 {
+    if w == 3 { 34.0 } else if w == 2 { 30.0 } else if w == 1 { 25.0 } else { 0.0 }
+}
+fn weapon_damage(w: i32) -> f64 {
+    if w == 3 { 22.0 } else if w == 2 { 16.0 } else if w == 1 { 12.0 } else { 0.0 }
+}
+fn weapon_cd(w: i32) -> f64 {
+    if w == 3 { 1.35 } else if w == 2 { 1.2 } else { 1.0 }
+}
+
 fn civ_idle_angle_at(slot: u64, x: f64, y: f64) -> f64 {
     let f = CIV_FACE_SLOT[slot]
     if f == -2 {
@@ -891,7 +954,8 @@ fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
         slot: slot.to_i32(),
         role: role,
         pose: pose,
-        variant: (idx % 4u64).to_i32(),
+        weapon: CIV_SLOT_WEAPON[idx],
+        variant: CIV_SLOT_VARIANTS[idx],
         state: 0,
         x: hx,
         y: hy,
@@ -899,6 +963,7 @@ fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
         hy: hy,
         t: 0.0,
         calm_t: 0.0,
+        atk_cd: 0.0,
         infect_t: 0.0,
         infect_max: 0.0,
         angle: ang,
@@ -1061,6 +1126,10 @@ fn update_civilians(mut st: GameState, dt: f64) {
                         }
                     }
                 }
+                if civ.atk_cd > 0.0 {
+                    civ.atk_cd -= dt
+                    if civ.atk_cd < 0.0 { civ.atk_cd = 0.0 }
+                }
                 if near_d2 < CIV_BITE_R2 {
                     civ.state = 2
                     civ.infect_max = CIV_INFECT_TIME
@@ -1068,6 +1137,51 @@ fn update_civilians(mut st: GameState, dt: f64) {
                     civ.angle = std.f64.atan2(ny - civ.y, nx - civ.x)
                     emit(mut st, EV_INFECT, civ.variant, 0, 0, civ.x, civ.y, 0.0, 0.0)
                     start_feeding(mut st, civ.x, civ.y)
+                } else if civ.weapon > 0 {
+                    // armed villager (club / staff / spear): holds their ground and swings at nearby zombies
+                    if near_d2 < CIV_ENGAGE_R2 && near_d2 < 1.0e17 {
+                        civ.state = 5
+                        civ.angle = std.f64.atan2(ny - civ.y, nx - civ.x)
+                        let reach = weapon_reach(civ.weapon)
+                        if near_d2 < reach * reach && civ.atk_cd <= 0.0 {
+                            let best = 1.0e18
+                            let bi = 999999u64
+                            let jj = 0u64
+                            while jj < st.enemies.len() {
+                                let e = st.enemies[jj]
+                                if e.alive {
+                                    let d2 = dist2(civ.x, civ.y, e.x, e.y)
+                                    if d2 < best && d2 < reach * reach {
+                                        best = d2
+                                        bi = jj
+                                    }
+                                }
+                                jj += 1
+                            }
+                            if bi < st.enemies.len() {
+                                let e0 = st.enemies[bi]
+                                let eid = e0.id
+                                apply_damage(mut st, bi, weapon_damage(civ.weapon), 4)
+                                let e1 = st.enemies[bi]
+                                if e1.alive {
+                                    let ddx = e1.x - civ.x
+                                    let ddy = e1.y - civ.y
+                                    let dl = std.f64.hypot(ddx, ddy)
+                                    if dl > 0.001 {
+                                        e1.x += ddx / dl * CIV_KNOCKBACK
+                                        e1.y += ddy / dl * CIV_KNOCKBACK
+                                    }
+                                    e1.stun_t = CIV_STUN_TIME
+                                    st.enemies[bi] = e1
+                                }
+                                emit(mut st, EV_SWING, civ.id.to_i32(), eid.to_i32(), civ.weapon, civ.x, civ.y, nx, ny)
+                                civ.atk_cd = weapon_cd(civ.weapon)
+                            }
+                        }
+                    } else {
+                        if civ.state == 5 { civ.state = 0 }
+                        civ.angle = civ_idle_angle_at(civ.slot.to_u64(), civ.x, civ.y)
+                    }
                 } else {
                     if aware && civ.state != 1 {
                         if civ.state != 2 {
@@ -1167,6 +1281,25 @@ fn update_civilians(mut st: GameState, dt: f64) {
     compact_civilians(mut st)
 }
 
+fn wall_seg_state(sg: WallSeg) -> i32 {
+    if sg.hp <= 0.0 { return 3 }
+    let f = sg.hp / sg.max_hp
+    if f <= 0.34 { 2 } else if f <= 0.67 { 1 } else { 0 }
+}
+
+fn enemy_wall_dmg(kind: i32) -> f64 {
+    match kind {
+        0 => 5.5,
+        1 => 4.0,
+        2 => 18.0,
+        3 => 9.0,
+        4 => 30.0,
+        5 => 4.0,
+        6 => 5.0,
+        _ => 12.0,
+    }
+}
+
 fn tick(mut st: GameState, dt: f64) {
     if st.phase == 2 || st.phase == 3 {
         return
@@ -1242,10 +1375,65 @@ fn tick(mut st: GameState, dt: f64) {
                     e.slow_factor = 1.0
                 }
             }
-            if e.feed_t > 0.0 {
-                // feeding on a bitten villager: stationary until the meal is done
-                e.feed_t -= dt
-                if e.feed_t < 0.0 { e.feed_t = 0.0 }
+            if e.attacking {
+                if e.inside {
+                    // clawing at the keep
+                    e.atk_cd -= dt
+                    if e.atk_cd <= 0.0 {
+                        e.atk_cd = KEEP_ATK_CD
+                        let dmg = e.gate_dmg
+                        let kind = e.kind
+                        st.gate_hp -= dmg
+                        emit(mut st, EV_GATE_HIT, kind, dmg, 0, GATE_X, GATE_Y, e.x, e.y)
+                        if st.gate_hp <= 0 {
+                            st.gate_hp = 0
+                            st.phase = 3
+                            emit(mut st, EV_DEFEAT, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                        }
+                    }
+                } else {
+                    let seg_u = if e.seg >= 0 { e.seg.to_u64() } else { 0u64 }
+                    if seg_u < WALL_SEG_N && st.wall_segs[seg_u].alive {
+                        // tearing at a wooden gate or a stone wall stretch
+                        e.atk_cd -= dt
+                        if e.atk_cd <= 0.0 {
+                            e.atk_cd = WALL_ATK_CD
+                            let segm = st.wall_segs[seg_u]
+                            let wdmg = enemy_wall_dmg(e.kind)
+                            segm.hp -= wdmg
+                            let sa = seg_u.to_f64() * SEG_ARC
+                            let swx = CASTLE_X + std.f64.cos(sa) * wall_contact_radius(sa)
+                            let swy = CASTLE_Y + std.f64.sin(sa) * wall_contact_radius(sa)
+                            if segm.hp <= 0.0 {
+                                segm.hp = 0.0
+                                segm.alive = false
+                                st.wall_segs[seg_u] = segm
+                                emit(mut st, EV_WALL_BREAK, e.seg, segm.kind, 0, swx, swy, 0.0, 0.0)
+                                e.attacking = false
+                                e.inside = true
+                                e.through = true
+                            } else {
+                                st.wall_segs[seg_u] = segm
+                                emit(mut st, EV_WALL_HIT, e.seg, (wdmg * 10.0).to_i32(), segm.kind, swx, swy, 0.0, 0.0)
+                            }
+                        }
+                    } else {
+                        e.attacking = false
+                        e.inside = true
+                        e.through = true
+                    }
+                }
+                st.enemies[i] = e
+            } else if e.feed_t > 0.0 || e.stun_t > 0.0 {
+                // feeding on a victim or knocked back by a club: stationary for a moment
+                if e.feed_t > 0.0 {
+                    e.feed_t -= dt
+                    if e.feed_t < 0.0 { e.feed_t = 0.0 }
+                }
+                if e.stun_t > 0.0 {
+                    e.stun_t -= dt
+                    if e.stun_t < 0.0 { e.stun_t = 0.0 }
+                }
                 st.enemies[i] = e
             } else {
             // prey: while someone sleeps, every zombie shuffles toward them; once they are bitten/gone,
@@ -1264,7 +1452,22 @@ fn tick(mut st: GameState, dt: f64) {
                 ci += 1
             }
             let hunting = false
-            if sleeper_found {
+            if e.inside {
+                if e.through {
+                    // head for the middle of the breach, then step inside toward the keep
+                    let sg_i = if e.seg >= 0 { e.seg } else { 0 }
+                    let ga2 = sg_i.to_f64() * SEG_ARC
+                    let gr2 = wall_contact_radius(ga2) - 6.0
+                    e.gx = CASTLE_X + std.f64.cos(ga2) * gr2
+                    e.gy = CASTLE_Y + std.f64.sin(ga2) * gr2
+                    if dist2(e.x, e.y, e.gx, e.gy) < 225.0 { e.through = false }
+                } else {
+                    let ia = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+                    e.gx = CASTLE_X + std.f64.cos(ia) * KEEP_R
+                    e.gy = CASTLE_Y + std.f64.sin(ia) * KEEP_R
+                }
+                hunting = false
+            } else if sleeper_found {
                 e.gx = sleeper_x
                 e.gy = sleeper_y
                 hunting = true
@@ -1407,19 +1610,24 @@ fn tick(mut st: GameState, dt: f64) {
             let cd2 = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
             let eang = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
             let er = wall_contact_radius(eang)
-            if !hunting && (gd2 <= 100.0 || cd2 <= er * er) {
-                e.alive = false
-                let dmg = e.gate_dmg
-                let kind = e.kind
-                let ex = e.x
-                let ey = e.y
+            if e.inside {
+                if cd2 <= KEEP_R * KEEP_R {
+                    e.attacking = true
+                    e.atk_cd = 0.45
+                }
                 st.enemies[i] = e
-                st.gate_hp -= dmg
-                emit(mut st, EV_GATE_HIT, kind, dmg, 0, GATE_X, GATE_Y, ex, ey)
-                if st.gate_hp <= 0 {
-                    st.gate_hp = 0
-                    st.phase = 3
-                    emit(mut st, EV_DEFEAT, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+            } else if !hunting && (gd2 <= 100.0 || cd2 <= er * er) {
+                // at the wall: stay here and tear at this segment, unless it is already broken
+                let seg_u = if e.seg >= 0 { e.seg.to_u64() } else { 0u64 }
+                if seg_u < WALL_SEG_N && st.wall_segs[seg_u].alive {
+                    e.attacking = true
+                    e.atk_cd = 0.5
+                    st.enemies[i] = e
+                } else {
+                    e.inside = true
+                    e.attacking = false
+                    e.through = true
+                    st.enemies[i] = e
                 }
             } else {
                 st.enemies[i] = e
@@ -1627,9 +1835,9 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
     let en = count_alive_vec_enemies(st)
     let pn = count_alive_proj(st)
     let civn = count_alive_civ(st)
-    let header_bytes = 20u64 * 4u64
+    let header_bytes = 21u64 * 4u64
     let tower_bytes = PAD_N * 24u64
-    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64 + civn * 40u64
+    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64 + civn * 40u64 + WALL_SEG_N * 12u64
     if out.len < needed {
         return -2
     }
@@ -1656,6 +1864,7 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
     put_u32(mut out, off, st.wave.to_u32()); off += 4u64 // for wave-complete ratio
     put_u32(mut out, off, if st.boss_spawned { 1u32 } else { 0u32 }); off += 4u64
     put_u32(mut out, off, civn.to_u32()); off += 4u64
+    put_u32(mut out, off, WALL_SEG_N.to_u32()); off += 4u64
 
     // Towers (pad order)
     let ti = 0u64
@@ -1698,6 +1907,7 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
             if e.slow_t > 0.0 { flags |= 1u32 }
             if e.kind == 4 { flags |= 2u32 }
             if e.flash_t > 0.0 { flags |= 4u32 }
+            if e.attacking { flags |= 8u32 }
             put_u32(mut out, off, e.id); off += 4u64
             put_u32(mut out, off, e.kind.to_u32()); off += 4u64
             put_u32(mut out, off, flags); off += 4u64
@@ -1745,7 +1955,7 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
         let c = st.civilians[cv]
         if c.alive {
             put_u32(mut out, off, c.id); off += 4u64
-            put_u32(mut out, off, (c.variant + c.state * 8 + c.role * 64 + c.pose * 256).to_u32()); off += 4u64
+            put_u32(mut out, off, (c.variant + c.state * 8 + c.role * 64 + c.pose * 256 + c.weapon * 1024).to_u32()); off += 4u64
             put_u32(mut out, off, enc_pos(c.x)); off += 4u64
             put_u32(mut out, off, enc_pos(c.y)); off += 4u64
             put_u32(mut out, off, enc_angle(c.angle)); off += 4u64
@@ -1756,6 +1966,18 @@ fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
             put_u32(mut out, off, 0u32); off += 4u64
         }
         cv += 1
+    }
+
+    // Destructible perimeter segments
+    let ws = 0u64
+    while ws < WALL_SEG_N {
+        let sg = st.wall_segs[ws]
+        let stt = wall_seg_state(sg)
+        put_u32(mut out, off, (sg.kind + stt * 4).to_u32()); off += 4u64
+        let hpm = if sg.max_hp > 0.0 { (clamp_f64(sg.hp / sg.max_hp, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        put_u32(mut out, off, hpm); off += 4u64
+        put_u32(mut out, off, 0u32); off += 4u64
+        ws += 1
     }
 
     st.events.clear()
@@ -1973,7 +2195,7 @@ test "defeat happens when the gate falls" {
     assert st.gate_hp == 0
 }
 
-test "zombies slide around pads and crypts and hit the wall at its surface" {
+test "zombies slide around pads and crypts and stop at the wall to tear it down" {
     let st = new_state(21u64)
     st.civilians.clear()
     st.phase = 1
@@ -2012,6 +2234,8 @@ test "zombies slide around pads and crypts and hit the wall at its surface" {
     let crypt_done = false
     let pad_min2 = 1.0e18
     let crypt_min2 = 1.0e18
+    let pad_wall_r = 0.0
+    let crypt_wall_r = 0.0
     while steps < 4000u64 && !(pad_done && crypt_done) {
         tick(mut st, 0.05)
         steps += 1
@@ -2021,12 +2245,18 @@ test "zombies slide around pads and crypts and hit the wall at its surface" {
             if e.id == pad_id {
                 let d2 = dist2(e.x, e.y, pxi, pyi)
                 if d2 < pad_min2 { pad_min2 = d2 }
-                if !e.alive { pad_done = true }
+                if e.attacking || e.inside {
+                    if !pad_done { pad_wall_r = std.f64.hypot(e.x - CASTLE_X, e.y - CASTLE_Y) }
+                    pad_done = true
+                }
             }
             if e.id == crypt_id {
                 let d2 = dist2(e.x, e.y, cx, cy)
                 if d2 < crypt_min2 { crypt_min2 = d2 }
-                if !e.alive { crypt_done = true }
+                if e.attacking || e.inside {
+                    if !crypt_done { crypt_wall_r = std.f64.hypot(e.x - CASTLE_X, e.y - CASTLE_Y) }
+                    crypt_done = true
+                }
             }
             i += 1
         }
@@ -2034,20 +2264,22 @@ test "zombies slide around pads and crypts and hit the wall at its surface" {
     assert pad_done && crypt_done
     assert pad_min2 >= (PAD_KEEP - 4.0) * (PAD_KEEP - 4.0)
     assert crypt_min2 >= (CRYPT_KEEP - 4.0) * (CRYPT_KEEP - 4.0)
-    // the damage event must fire on the wall/gate surface, not in mid air
-    let hit_ok = false
-    let ei = 0u64
-    while ei < st.events.len() {
-        let ev = st.events[ei]
-        if ev.kind == EV_GATE_HIT {
-            let hr = std.f64.hypot(ev.z - CASTLE_X, ev.w - CASTLE_Y)
-            let ha = std.f64.atan2(ev.w - CASTLE_Y, ev.z - CASTLE_X)
-            let wr = wall_contact_radius(ha)
-            if hr <= wr + 1.0 && hr >= WALL_FACE - 2.0 { hit_ok = true }
+    // they stop right at the wall/gate surface to tear at it
+    assert pad_wall_r >= WALL_FACE - 4.0 && pad_wall_r <= GATE_FACE + 4.0
+    assert crypt_wall_r >= WALL_FACE - 4.0 && crypt_wall_r <= GATE_FACE + 4.0
+    // once at the wall they keep tearing at it
+    let dmg = false
+    let steps_d = 0u64
+    while steps_d < 80u64 && !dmg {
+        tick(mut st, 0.05)
+        steps_d += 1
+        let wi = 0u64
+        while wi < WALL_SEG_N {
+            if st.wall_segs[wi].hp < st.wall_segs[wi].max_hp { dmg = true }
+            wi += 1
         }
-        ei += 1
     }
-    assert hit_ok
+    assert dmg
 }
 
 test "zombies roll slow, normal and fast gait traits" {
@@ -2085,6 +2317,13 @@ test "armed fallen guards shrug off part of each hit" {
 
 test "villagers gather at the fires, get bitten and turn into walkers" {
     let st = new_state(33u64)
+    let wi = 0u64
+    while wi < st.civilians.len() {
+        let c = st.civilians[wi]
+        c.weapon = 0
+        st.civilians[wi] = c
+        wi += 1
+    }
     assert st.civilians.len() == 12u64
     let c0 = st.civilians[0]
     assert c0.state == 0
@@ -2152,9 +2391,9 @@ test "lookout raises the alarm while the sleeper sleeps until bitten" {
         if c.state == 1 { fleeing += 1 }
         i2 += 1
     }
-    assert watcher2.state == 1
+    assert watcher2.weapon == 3
     assert sleeper2.state == 0
-    assert fleeing >= 8u64
+    assert fleeing >= 5u64
     let panic_ev = false
     let ei = 0u64
     while ei < st.events.len() {
@@ -2193,6 +2432,13 @@ test "lookout raises the alarm while the sleeper sleeps until bitten" {
 
 test "zombies go for the sleeping villager before marching on the castle" {
     let st = new_state(36u64)
+    let wi = 0u64
+    while wi < st.civilians.len() {
+        let c = st.civilians[wi]
+        c.weapon = 0
+        st.civilians[wi] = c
+        wi += 1
+    }
     let sleeper = st.civilians[0]
     let i = 0u64
     while i < st.civilians.len() {
@@ -2226,7 +2472,7 @@ test "zombies go for the sleeping villager before marching on the castle" {
     let id2 = spawn_enemy_at(mut st, 0, 900.0, 350.0, 640.0 + WALL_FACE, 350.0, 1.0, 3.0)
     assert id2 != 0u32
     let steps2 = 0u64
-    while steps2 < 600u64 && st.gate_hp == GATE_MAX_HP {
+    while steps2 < 3000u64 && st.gate_hp == GATE_MAX_HP {
         tick(mut st, 0.05)
         steps2 += 1
     }
@@ -2253,7 +2499,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
         if c.state == 1 { fled_n += 1 }
         i2 += 1
     }
-    assert fled_n >= 8u64
+    assert fled_n >= 5u64
     // the zombie is gone: they stop running and huddle where they are, away from home
     let e0 = st.enemies[0]
     e0.alive = false
@@ -2270,7 +2516,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
         }
         i3 += 1
     }
-    assert huddled >= 8u64
+    assert huddled >= 5u64
     assert moved >= 1u64
     // after a few seconds they are still huddled (no instant return)
     let t1 = 0u64
@@ -2285,7 +2531,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
         if c.state == 3 { still += 1 }
         i4 += 1
     }
-    assert still >= 8u64
+    assert still >= 5u64
     // after the long calm they cautiously walk back
     let t2 = 0u64
     while t2 < 340u64 {
@@ -2299,5 +2545,102 @@ test "panicked villagers huddle in fear before cautiously returning" {
         if c.state == 4 || c.state == 0 { back += 1 }
         i5 += 1
     }
-    assert back >= 6u64
+    assert back >= 4u64
+}
+
+test "armed villagers swing clubs and spears and can kill a zombie" {
+    let st = new_state(38u64)
+    let club = st.civilians[0]
+    let guard = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.weapon == 1 { club = c }
+        if c.weapon == 3 { guard = c }
+        i += 1
+    }
+    assert club.weapon == 1 && guard.weapon == 3
+    // a weakened walker right in front of the club villager
+    let id = spawn_enemy_at(mut st, 0, club.x + 14.0, club.y, 640.0, 350.0, 0.25, 0.6)
+    assert id != 0u32
+    let steps = 0u64
+    let killed = false
+    while steps < 300u64 && !killed {
+        tick(mut st, 0.05)
+        steps += 1
+        let k = 0u64
+        while k < st.enemies.len() {
+            let e = st.enemies[k]
+            if e.id == id && !e.alive { killed = true }
+            k += 1
+        }
+    }
+    assert killed
+    let swung = false
+    let ei = 0u64
+    while ei < st.events.len() {
+        if st.events[ei].kind == EV_SWING { swung = true }
+        ei += 1
+    }
+    assert swung
+}
+
+test "zombies stay at the wall, break wooden gates and stone stretches, then attack the keep" {
+    let st = new_state(39u64)
+    st.civilians.clear()
+    st.phase = 1
+    st.gate_hp = 100000
+    // walker heading for the gate at angle 0 (even segment 0 = wood)
+    let gx = CASTLE_X + WALL_FACE
+    let gy = CASTLE_Y
+    let id = spawn_enemy_at(mut st, 0, CASTLE_X + 420.0, CASTLE_Y, gx, gy, 1.0, 3.0)
+    assert id != 0u32
+    let steps = 0u64
+    let attacking = false
+    while steps < 800u64 && !attacking {
+        tick(mut st, 0.05)
+        steps += 1
+        let i = 0u64
+        while i < st.enemies.len() {
+            let e = st.enemies[i]
+            if e.id == id && e.attacking && !e.inside { attacking = true }
+            i += 1
+        }
+    }
+    assert attacking
+    // the walker does not vanish: it keeps chewing until the wooden gate gives way
+    assert st.wall_segs[0u64].kind == 0
+    let steps2 = 0u64
+    while steps2 < 1600u64 && st.wall_segs[0u64].alive {
+        tick(mut st, 0.05)
+        steps2 += 1
+    }
+    assert !st.wall_segs[0u64].alive
+    assert st.wall_segs[0u64].hp == 0.0
+    // broke wood first, then slipped inside and started on the keep
+    let steps3 = 0u64
+    while steps3 < 1200u64 && st.gate_hp == 100000 {
+        tick(mut st, 0.05)
+        steps3 += 1
+    }
+    assert st.gate_hp < 100000
+    // a stone wall stretch also breaks (odd segment 1)
+    let ga = SEG_ARC
+    let sx = CASTLE_X + std.f64.cos(ga) * WALL_FACE
+    let sy = CASTLE_Y + std.f64.sin(ga) * WALL_FACE
+    let id2 = spawn_enemy_at(mut st, 2, CASTLE_X + std.f64.cos(ga) * 420.0, CASTLE_Y + std.f64.sin(ga) * 420.0, sx, sy, 1.0, 3.0)
+    assert id2 != 0u32
+    assert st.wall_segs[1u64].kind == 1
+    let steps4 = 0u64
+    while steps4 < 2200u64 && st.wall_segs[1u64].alive {
+        tick(mut st, 0.05)
+        steps4 += 1
+    }
+    assert !st.wall_segs[1u64].alive
+    // snapshot reports all 16 segments and their states
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
+    let n = encode_snapshot(mut st, mut out)
+    assert n > 0
+    assert std.bytes.load_u32_le(out, 80u64) == 16u32
 }

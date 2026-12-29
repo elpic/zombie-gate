@@ -129,6 +129,9 @@ export function createMaterials(tex, maxAniso = 8) {
     stoneTrim: std('stone', 1.5, 0.8, 0xffffff, { roughness: 0.9 }),
     wood: std('wood', 1.4, 1.1, 0xe3d3bd, { roughness: 0.9 }),
     woodDark: std('wood', 1.4, 1.1, 0x9c866f, { roughness: 0.92 }),
+    // bright weathered timber for the breakable gates (reads clearly even in the night shadow)
+    gateWood: std('wood', 1.25, 0.95, 0xffe9c8, { roughness: 0.82, emissive: 0x4a2c12, emissiveIntensity: 0.6 }),
+    gateWoodDark: std('wood', 1.25, 0.95, 0xd9b58a, { roughness: 0.86, emissive: 0x3a220e, emissiveIntensity: 0.55 }),
     roof: std('roof', 2.6, 2.0, 0xaab4c8, { roughness: 0.85, normalScale: new THREE.Vector2(1.4, 1.4) }),
     metal: std('metal', 1.2, 1.2, 0xd4d7de, { roughness: 0.45, metalness: 0.72, normalScale: new THREE.Vector2(1.1, 1.1) }),
     metalDark: std('metal', 1.3, 1.3, 0x9a9fa8, { roughness: 0.5, metalness: 0.68 }),
@@ -858,6 +861,303 @@ function addWindow(parent, mats, x, y, z, ry, w, h, mode = 'warm', style = 'rect
   parent.add(g);
 }
 
+// ── Destructible perimeter: 8 timber gates (even segments) + 8 stone-block walls (odd) ───────
+const WALL_SEG_N = 16;
+const WALL_SEG_ARC = Math.PI * 2 / WALL_SEG_N;
+const WALL_R = 180 * S;   // 45
+
+function addGateFrame(g, mats, state) {
+  const pier = new THREE.BoxGeometry(2.5, 8.5, 4.6);
+  g.add(mesh(pier, mats.stone, -3.5, 4.25, 0.6));
+  g.add(mesh(pier, mats.stone, 3.5, 4.25, 0.6));
+  g.add(mesh(new THREE.BoxGeometry(9.5, 3.5, 4.6), mats.stone, 0, 10.25, 0.6));
+  g.add(mesh(new THREE.BoxGeometry(9.7, 0.45, 4.85), mats.stoneTrim, 0, 8.55, 0.6));
+  g.add(mesh(new THREE.BoxGeometry(10.2, 0.85, 5.2), mats.stoneTrim, 0, 12.35, 0.6));
+  // arch shoulders stepping in at the top corners of the doorway
+  g.add(mesh(new THREE.BoxGeometry(0.55, 0.55, 4.64), mats.stoneDark, -2.02, 8.3, 0.6));
+  g.add(mesh(new THREE.BoxGeometry(0.55, 0.55, 4.64), mats.stoneDark, 2.02, 8.3, 0.6));
+  // crenels on the gatehouse roof
+  if (state <= 1) {
+    g.add(mesh(new THREE.BoxGeometry(1.9, 1.7, 5.3), mats.stone, -3.75, 13.62, 0.6));
+    g.add(mesh(new THREE.BoxGeometry(1.9, 1.7, 5.3), mats.stone, 3.75, 13.62, 0.6));
+  } else {
+    const cm = mesh(new THREE.BoxGeometry(1.9, 1.7, 5.3), mats.stone, -3.45, 13.45, 0.6);
+    cm.rotation.z = state === 3 ? 0.32 : 0.15;
+    g.add(cm);
+  }
+  // brazier bowl on the roof (flames come from the fire emitters)
+  g.add(mesh(new THREE.CylinderGeometry(0.62, 0.45, 0.55, 8), mats.iron, 0, 13.04, 0.6));
+  g.add(mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 8), mats.dark, 0, 13.33, 0.6, false));
+  // dark stone sill through the doorway
+  g.add(mesh(new THREE.BoxGeometry(4.9, 0.22, 4.9), mats.stoneDark, 0, 0.11, 0.6, false));
+  // cracks spreading across the masonry as it gets battered
+  if (state >= 1) {
+    const cracks = state === 1
+      ? [[-3.6, 5.4, 2.4, 0.3]]
+      : [[-3.6, 5.4, 2.8, 0.34], [3.4, 4.2, 3.4, -0.28], [-2.9, 7.6, 1.6, -0.5], [2.9, 9.7, 2.2, 0.42]];
+    for (const [cx, cy, ch, rot] of cracks) {
+      const m = mesh(new THREE.BoxGeometry(0.11, ch, 0.05), mats.dark, cx, cy, 2.93, false, false);
+      m.rotation.z = rot;
+      g.add(m);
+    }
+  }
+}
+
+function addGateWood(g, mats, state, rng) {
+  const zD = 1.85;
+  const H = 7.85;
+  const plankMat = [mats.gateWoodDark, mats.gateWood, mats.gateWood, mats.gateWoodDark, mats.gateWood, mats.gateWoodDark, mats.gateWood, mats.gateWoodDark];
+  const xs = [-0.32, -0.87, -1.42, -1.97, 0.32, 0.87, 1.42, 1.97];
+  const full = [
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 3, 4, 6, 7],
+    [2, 3, 6],
+    [],
+  ][state];
+  const stubs = [
+    [],
+    [[1, 1.3], [5, 1.0]],
+    [[0, 0.7], [1, 1.5], [4, 1.1], [5, 0.6], [7, 1.3]],
+    [[0, 0.5], [3, 0.85], [7, 0.65]],
+  ][state];
+  const hang = [
+    [],
+    [[1, 1.0]],
+    [[0, 1.25]],
+    [[2, 1.5]],
+  ][state];
+  const fullSet = new Set(full);
+  for (let p = 0; p < 8; p++) {
+    if (!fullSet.has(p)) continue;
+    const h = H - (state === 0 ? 0 : rng() * 0.35);
+    let z = zD + (rng() - 0.5) * 0.05;
+    let rot = (rng() - 0.5) * 0.03;
+    let x = xs[p] + (rng() - 0.5) * 0.03;
+    if (state === 1 && p === 4) { z += 0.07; rot = 0.05; }
+    if (state === 2) { rot = p === 2 ? -0.06 : 0.08; z += p === 6 ? -0.08 : 0.07; }
+    const m = mesh(new THREE.BoxGeometry(0.51, h, 0.26), plankMat[p], x, 0.12 + h / 2, z);
+    m.rotation.z = rot;
+    g.add(m);
+  }
+  // splintered plank stumps left in the door frame
+  for (const [p, h] of stubs) {
+    const m = mesh(new THREE.BoxGeometry(0.5, h, 0.26), plankMat[p], xs[p], 0.12 + h / 2, zD + (state >= 2 ? 0.05 : 0));
+    m.rotation.z = (rng() - 0.5) * (state >= 2 ? 0.35 : 0.18);
+    if (state >= 2) m.rotation.x = (rng() - 0.5) * 0.25;
+    g.add(m);
+    const tip = mesh(new THREE.BoxGeometry(0.24, 0.42, 0.22), mats.gateWoodDark, xs[p] + (rng() - 0.5) * 0.15, 0.12 + h + 0.12, zD + 0.03);
+    tip.rotation.z = (rng() - 0.5) * 0.9;
+    g.add(tip);
+  }
+  // broken planks hanging from the lintel
+  for (const [p, h] of hang) {
+    const m = mesh(new THREE.BoxGeometry(0.5, h, 0.26), plankMat[p], xs[p], 7.98 - h / 2, zD + 0.06);
+    m.rotation.z = 0.12 + (rng() - 0.5) * 0.3;
+    g.add(m);
+  }
+  // iron bands across the leaves
+  const bandRows = [1.55, 3.85, 6.15];
+  if (state === 0) {
+    for (const y of bandRows) for (const sx of [-1, 1]) {
+      g.add(mesh(new THREE.BoxGeometry(2.12, 0.34, 0.13), mats.metalDark, sx * 1.13, y, 2.01));
+    }
+  } else if (state === 1) {
+    for (const y of bandRows) g.add(mesh(new THREE.BoxGeometry(2.12, 0.34, 0.13), mats.metalDark, -1.13, y, 2.01));
+    for (const y of [1.55, 3.85]) g.add(mesh(new THREE.BoxGeometry(1.25, 0.34, 0.13), mats.metalDark, 1.56, y, 2.01));
+  } else if (state === 2) {
+    g.add(mesh(new THREE.BoxGeometry(2.1, 0.34, 0.13), mats.metalDark, -1.13, 1.55, 2.01));
+    const bent = mesh(new THREE.BoxGeometry(1.2, 0.32, 0.13), mats.metalDark, 1.55, 1.9, 2.02);
+    bent.rotation.z = 0.3; g.add(bent);
+  } else {
+    const bent = mesh(new THREE.BoxGeometry(1.1, 0.32, 0.13), mats.metalDark, -1.75, 1.75, 2.04);
+    bent.rotation.z = 0.55; g.add(bent);
+  }
+  // diagonal timber braces
+  if (state === 0) {
+    for (const sx of [-1, 1]) {
+      const b = mesh(new THREE.BoxGeometry(0.27, 6.5, 0.14), mats.gateWoodDark, sx * 1.15, 4.05, 2.08);
+      b.rotation.z = sx * 0.6; g.add(b);
+    }
+  } else if (state === 1) {
+    const b = mesh(new THREE.BoxGeometry(0.27, 6.5, 0.14), mats.gateWoodDark, -1.15, 4.05, 2.08);
+    b.rotation.z = -0.6; g.add(b);
+    const b2 = mesh(new THREE.BoxGeometry(0.27, 4.4, 0.14), mats.gateWoodDark, 1.35, 2.5, 2.16);
+    b2.rotation.z = 1.0; g.add(b2);
+  }
+  // centre iron strap
+  if (state <= 1) {
+    g.add(mesh(new THREE.BoxGeometry(0.3, H, 0.14), mats.metal, 0, 0.12 + H / 2, 2.03));
+  } else if (state === 2) {
+    const st = mesh(new THREE.BoxGeometry(0.28, 4.8, 0.14), mats.metalDark, 0.06, 2.7, 2.05);
+    st.rotation.z = 0.16; g.add(st);
+  }
+  // dark splits in the surviving planks
+  if (state >= 1) {
+    const cracks = state === 1 ? [[-1.42, 5.0, 2.4, 0.32], [1.42, 2.6, 2.0, -0.35]]
+      : [[-1.42, 4.8, 2.6, 0.4], [-1.97, 2.2, 1.8, -0.5], [1.42, 3.2, 2.4, -0.3]];
+    for (const [cx, cy, ch, rot] of cracks) {
+      const c = mesh(new THREE.BoxGeometry(0.085, ch, 0.05), mats.dark, cx, cy, 2.1, false, false);
+      c.rotation.z = rot; g.add(c);
+    }
+  }
+  // splinters scattered outside the threshold
+  const debrisCount = [0, 2, 5, 9][state];
+  for (let d = 0; d < debrisCount; d++) {
+    const w = 0.7 + rng() * 1.2, h = 0.13 + rng() * 0.1, dd = 0.28 + rng() * 0.22;
+    const m = mesh(new THREE.BoxGeometry(w, h, dd), rng() < 0.5 ? mats.gateWood : mats.gateWoodDark,
+      (rng() - 0.5) * 4.6, 0.08 + rng() * 0.06, 2.7 + rng() * 2.2);
+    m.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI, (rng() - 0.5) * 0.25);
+    g.add(m);
+  }
+  if (state === 3) {
+    // a torn-off leaf lying flat in front of the open gate, plus a hanging plank
+    const leaf = mesh(new THREE.BoxGeometry(2.05, 0.22, 5.6), mats.gateWoodDark, 1.35, 0.14, 4.0);
+    leaf.rotation.y = 0.35; g.add(leaf);
+    const leafB = mesh(new THREE.BoxGeometry(0.5, 0.24, 4.6), mats.gateWood, -1.5, 0.16, 3.9);
+    leafB.rotation.y = -0.55; g.add(leafB);
+    const hangPlank = mesh(new THREE.BoxGeometry(0.52, 4.3, 0.26), mats.gateWood, -2.75, 2.2, 3.15);
+    hangPlank.rotation.set(0.22, 0, 0.32); g.add(hangPlank);
+  }
+}
+
+function addGateShoulders(g, mats, state, rng) {
+  for (const side of [-1, 1]) {
+    const cx = side * 6.82;
+    for (let r = 0; r < 5; r++) {
+      let present = true;
+      if (state >= 2 && side === 1 && r >= 3) present = false;
+      if (state === 3 && r >= 2) present = false;
+      if (state === 3 && side === -1 && r >= 3) present = false;
+      if (!present) continue;
+      const y = 1.18 + r * 2.06;
+      let tilt = 0, dy = 0, dz = 0;
+      if (state >= 1) { tilt = (rng() - 0.5) * 0.08; dy = (rng() - 0.5) * 0.05; }
+      if (state >= 2 && r >= 1) { tilt = (side > 0 ? 1 : -1) * 0.12; dy = -0.08; dz = 0.1; }
+      if (state === 3) { tilt = side * 0.2; dy = -0.2; }
+      const m = mesh(new THREE.BoxGeometry(3.9, 2.0, 2.0), rng() < 0.5 ? mats.stoneDark : mats.stone, cx, y + dy, -0.85 + dz);
+      m.rotation.z = tilt;
+      g.add(m);
+    }
+    if (state <= 1 || (state === 2 && side === -1)) {
+      g.add(mesh(new THREE.BoxGeometry(4.0, 0.5, 2.5), mats.stoneTrim, cx, 10.68, -0.9));
+    }
+    if (state === 0) {
+      g.add(mesh(new THREE.BoxGeometry(2.3, 1.7, 0.95), mats.stone, cx, 11.8, -0.25));
+    } else if (state === 1 && side === -1) {
+      const mm = mesh(new THREE.BoxGeometry(2.3, 1.7, 0.95), mats.stone, cx + 0.25, 11.65, -0.1);
+      mm.rotation.z = 0.18; g.add(mm);
+    }
+  }
+  // rubble from the battered shoulders
+  const rub = [0, 0, 3, 5][state];
+  for (let i = 0; i < rub; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const w = 0.6 + rng() * 0.6, h = 0.35 + rng() * 0.4, d = 0.5 + rng() * 0.5;
+    const m = mesh(new THREE.BoxGeometry(w, h, d), i % 2 === 0 ? mats.stone : mats.stoneDark,
+      side * (5.4 + rng() * 2.4), h / 2 + 0.03, 1.4 + rng() * 1.8);
+    m.rotation.set((rng() - 0.5) * 0.6, rng() * Math.PI, (rng() - 0.5) * 0.6);
+    g.add(m);
+  }
+}
+
+function addStoneBlocks(g, mats, state, rng) {
+  const colX = [-6.63, -2.21, 2.21, 6.63];
+  const missing = [
+    [],
+    [[1, 3], [1, 4], [2, 3], [2, 2]],
+    [[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [2, 2], [2, 3], [2, 4], [0, 4], [3, 4], [0, 3]],
+    [[0, 1], [0, 2], [0, 3], [0, 4], [1, 0], [1, 1], [1, 2], [1, 3], [1, 4], [2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [3, 1], [3, 2], [3, 3], [3, 4]],
+  ][state];
+  const gone = new Set(missing.map(([c, r]) => c * 10 + r));
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 5; r++) {
+      if (gone.has(c * 10 + r)) continue;
+      const h = 2.0, w = 4.3, d = 2.0;
+      const y = 1.18 + r * 2.06;
+      let broken = false;
+      if (state >= 1) {
+        if (c === 1 && r === 2) broken = true;
+        if (c === 2 && r === 1) broken = true;
+        if (c === 1 && r === 0 && state >= 2) broken = true;
+        if (c === 0 && r === 2 && state >= 2) broken = true;
+        if (c === 3 && r === 2 && state >= 2) broken = true;
+        if (state === 1) {
+          for (const [mc, mr] of [[1, 3], [2, 2]]) {
+            if (Math.abs(mc - c) + Math.abs(mr - r) === 1) broken = true;
+          }
+        }
+      }
+      let tilt = 0, dy = 0, dz = 0, dx = 0;
+      if (broken) {
+        const k = state === 1 ? 1 : state === 2 ? 2 : 3;
+        tilt = (rng() - 0.5) * 0.16 * k;
+        dy = -0.05 * k - rng() * 0.05;
+        dz = 0.1 * k + rng() * 0.1;
+        dx = (rng() - 0.5) * 0.25 * k;
+      }
+      if (state === 3) { tilt = (c < 2 ? -1 : 1) * (0.12 + rng() * 0.12); dy = -0.28; dz = 0.12; }
+      const m = mesh(new THREE.BoxGeometry(w, h, d), (c + r) % 2 === 0 ? mats.stone : mats.stoneDark,
+        colX[c] + dx, y + dy, -0.85 + dz);
+      m.rotation.z = tilt;
+      m.rotation.x = (rng() - 0.5) * (state >= 2 ? 0.08 : 0.02);
+      g.add(m);
+    }
+  }
+  // wall-walk cap slabs
+  const slabSet = state === 0 ? [0, 1, 2, 3] : state === 1 ? [0, 3] : state === 2 ? [0] : [];
+  for (const c of slabSet) {
+    const sl = mesh(new THREE.BoxGeometry(4.3, 0.5, 2.5), mats.stoneTrim, colX[c], state === 2 ? 10.5 : 10.68, -0.9);
+    if (state === 2) sl.rotation.z = -0.16;
+    g.add(sl);
+  }
+  // merlons along the wall walk
+  if (state <= 1) {
+    for (const mx of [-4.42, 4.42]) {
+      const m = mesh(new THREE.BoxGeometry(2.4, 1.7, 0.95), mats.stone, mx, 11.78, -0.25);
+      if (state === 1 && mx > 0) { m.position.y = 11.6; m.rotation.z = 0.2; m.position.x += 0.3; }
+      g.add(m);
+    }
+  }
+  // fallen masonry outside the breach (kept low and to the sides so the gap stays passable)
+  const rub = [0, 2, 6, 10][state];
+  for (let i = 0; i < rub; i++) {
+    const big = i < (state === 3 ? 3 : 1);
+    const w = big ? 1.4 + rng() * 0.6 : 0.55 + rng() * 0.6;
+    const h = big ? 0.85 + rng() * 0.35 : 0.3 + rng() * 0.3;
+    const d = big ? 1.1 + rng() * 0.5 : 0.5 + rng() * 0.4;
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (2.6 + rng() * 3.2);
+    const z = big ? 1.5 + rng() * 0.7 : 1.2 + rng() * 2.2;
+    const m = mesh(new THREE.BoxGeometry(w, h, d), i % 2 === 0 ? mats.stone : mats.stoneDark, x, h / 2 + 0.02, z);
+    m.rotation.set((rng() - 0.5) * 0.5, rng() * Math.PI, (rng() - 0.5) * 0.5);
+    g.add(m);
+  }
+}
+
+function buildWallSegment(mats, segIdx, kind) {
+  const a0 = segIdx * WALL_SEG_ARC;
+  const seg = new THREE.Group();
+  seg.position.set(Math.cos(a0) * WALL_R, 0, Math.sin(a0) * WALL_R);
+  seg.rotation.y = Math.PI / 2 - a0;
+  const states = [];
+  for (let st = 0; st < 4; st++) {
+    const raw = new THREE.Group();
+    const rng = mulberry32(7117 + segIdx * 131 + st * 17);
+    if (kind === 0) {
+      addGateFrame(raw, mats, st);
+      addGateWood(raw, mats, st, rng);
+      addGateShoulders(raw, mats, st, rng);
+    } else {
+      addStoneBlocks(raw, mats, st, rng);
+    }
+    const merged = mergeStaticGroup(raw);
+    merged.visible = st === 0;
+    seg.add(merged);
+    states.push(merged);
+  }
+  return { seg, states, kind, a0, state: 0 };
+}
+
 export function buildCastle(mats) {
   const g = new THREE.Group();
   const fires = [];
@@ -869,28 +1169,15 @@ export function buildCastle(mats) {
   const floor = mesh(new THREE.CylinderGeometry(R - 2, R - 1, 0.5, 48), mats.courtyard, 0, 0.25, 0, false, true);
   g.add(floor);
 
-  // curtain wall shell (outer + inner) and wall walk
-  const wallOuter = mesh(new THREE.CylinderGeometry(R, R + 0.7, wallH, 48, 1, true), mats.stone, 0, wallH / 2, 0);
-  wallOuter.material = mats.stone;
-  g.add(wallOuter);
-  const wallInner = mesh(new THREE.CylinderGeometry(R - wallT, R - wallT, wallH, 48, 1, true), mats.stoneDark, 0, wallH / 2, 0);
-  wallInner.material.side = THREE.DoubleSide;
-  g.add(wallInner);
-  const wallWalk = mesh(new THREE.RingGeometry(R - wallT, R, 48), mats.stoneTrim, 0, wallH + 0.01, 0, false, true);
-  wallWalk.rotation.x = -Math.PI / 2;
-  g.add(wallWalk);
-  // merlons around the wall walk
-  const merlonGeo = new THREE.BoxGeometry(2.3, 1.7, 1.0);
-  for (let i = 0; i < 44; i++) {
-    const a = i * (Math.PI * 2 / 44);
-    const m = mesh(merlonGeo, mats.stone, Math.sin(a) * (R - wallT * 0.5), wallH + 0.85, Math.cos(a) * (R - wallT * 0.5), false);
-    m.rotation.y = a;
-    g.add(m);
+  // Destructible perimeter: 16 separate segments (8 timber gates + 8 stone wall stretches),
+  // each pre-built in four damage states (intact, cracked, heavily damaged, breached).
+  const wallRoot = new THREE.Group();
+  const wallSegs = [];
+  for (let sgi = 0; sgi < WALL_SEG_N; sgi++) {
+    const rec = buildWallSegment(mats, sgi, sgi % 2 === 0 ? 0 : 1);
+    wallRoot.add(rec.seg);
+    wallSegs.push(rec);
   }
-  // outer string course ring
-  const course = mesh(new THREE.TorusGeometry(R + 0.2, 0.35, 5, 64), mats.stoneTrim, 0, wallH - 0.7, 0, false);
-  course.rotation.x = Math.PI / 2;
-  g.add(course);
 
   // eight wall towers (CASTLE_TOWERS are in sim coords, world x = wx, z = wz)
   for (let i = 0; i < CASTLE_TOWERS.length; i++) {
@@ -929,31 +1216,9 @@ export function buildCastle(mats) {
     fires.push({ x: fx, y: 13.6, z: fz, kind: 'castle', size: 0.95, lightY: 13.8, radius: 30, intensity: 95, color: 0xffa64a });
   }
 
-  // eight gates on the wall at the road endpoints
+  // brazier fires on the eight gatehouse roofs (the gatehouses themselves live in the wall segments)
   for (let k = 0; k < 8; k++) {
     const a = k * Math.PI / 4;
-    const grp = new THREE.Group();
-    grp.position.set(Math.cos(a) * (R + 0.6), 0, Math.sin(a) * (R + 0.6));
-    grp.rotation.y = Math.PI / 2 - a;
-    // stone gatehouse
-    grp.add(mesh(new THREE.BoxGeometry(9.5, 12.0, 4.6), mats.stone, 0, 6.0, 0));
-    grp.add(mesh(new THREE.BoxGeometry(10.2, 1.1, 5.2), mats.stoneTrim, 0, 12.1, 0));
-    for (const sx of [-3.7, 3.7]) {
-      grp.add(mesh(new THREE.BoxGeometry(1.6, 2.0, 5.4), mats.stoneDark, sx, 13.2, 0));
-    }
-    // dark arch recess + timber doors
-    grp.add(mesh(new THREE.BoxGeometry(5.2, 7.7, 0.5), mats.dark, 0, 4.1, 2.35, false));
-    grp.add(mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.5, 16), mats.dark, 0, 7.9, 2.35, false).rotateX?.(Math.PI / 2));
-    const door = mesh(new THREE.BoxGeometry(4.6, 7.0, 0.35), mats.woodDark, 0, 3.6, 2.55, false);
-    grp.add(door);
-    for (const by of [1.4, 3.5, 5.6]) {
-      grp.add(mesh(new THREE.BoxGeometry(4.8, 0.28, 0.42), mats.metalDark, 0, by, 2.6, false));
-    }
-    grp.add(mesh(new THREE.BoxGeometry(0.35, 7.0, 0.46), mats.metal, 0, 3.6, 2.62, false));
-
-    // brazier on the gatehouse top (particle fire only)
-    grp.add(mesh(new THREE.CylinderGeometry(0.62, 0.45, 0.55, 8), mats.iron, 0, 12.95, 0));
-    g.add(grp);
     const gxw = Math.cos(a) * (R + 0.6), gzw = Math.sin(a) * (R + 0.6);
     fires.push({ x: gxw, y: 13.5, z: gzw, kind: 'flame', size: 0.9, lightY: 13.5, radius: 20, intensity: 0, color: 0xffa64a });
   }
@@ -1010,7 +1275,7 @@ export function buildCastle(mats) {
   g.add(keep);
   fires.push({ x: 0, y: 23.5, z: 2.5, kind: 'keep', size: 0.0, lightY: 22.0, radius: 42, intensity: 70, color: 0xffa050 });
 
-  return { group: g, fires };
+  return { group: g, fires, wallRoot, wallSegs };
 }
 
 // ── Tower models ─────────────────────────────────────────────────────────────────────────────
@@ -1710,8 +1975,19 @@ function createCivilianModel(variant, seed, mats) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   visual.add(mesh);
+  // wooden club ("palo") for armed villagers; hidden unless their weapon is a club
+  const club = new THREE.Group();
+  const clubMat = mats.grunge(0x6b4a2d, { roughness: 0.82 });
+  const clubShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 1.9, 6), clubMat);
+  clubShaft.position.y = 0.85; clubShaft.castShadow = true; club.add(clubShaft);
+  const clubKnob = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), clubMat);
+  clubKnob.position.y = 1.78; clubKnob.castShadow = true; club.add(clubKnob);
+  club.position.set(0.24 * sc, 0.87 * sc, 0.06 * sc);
+  club.rotation.set(-0.5, 0, -0.2);
+  club.visible = false;
+  visual.add(club);
   return {
-    root, visual, mesh, mat, walkU, variant: v, key, H, P,
+    root, visual, mesh, club, swingT: 0, mat, walkU, variant: v, key, H, P, sc,
     legLenWorld: Math.max(0, P.legY - tpl.minY) * sc,
     baseColor: mat.color.clone(), seedPhase: rng() * 6.283, phase: 0,
   };
@@ -1722,9 +1998,18 @@ function updateCivilianModel(m, c, time) {
   m.root.rotation.y = yawForAngle(c.angle);
   const P = m.P;
   const W = m.walkU;
+  const swing = m.swingT > 0 ? Math.sin(Math.min(1, 1 - m.swingT / 0.34) * Math.PI) : 0;
   W.uSit.value = 0;
   W.uPanic.value = 0;
   W.uWalkAmp.value = 1;
+  // club carrier keeps his stick in hand; others swing with their built-in staff/spear
+  if (m.club) {
+    m.club.visible = c.weapon === 1 && c.state !== 2;
+    if (m.club.visible) {
+      m.club.rotation.set(-0.5 - swing * 1.75 + Math.sin(time * 1.1 + m.seedPhase) * 0.04, 0, -0.22 - swing * 0.35);
+    }
+  }
+  let lunge = 0;
   if (c.state === 2) {
     // infected: shiver and stoop while the fever takes hold
     const k = c.infectMax > 0 ? Math.min(1, Math.max(0, 1 - c.infectT / c.infectMax)) : 1;
@@ -1732,6 +2017,15 @@ function updateCivilianModel(m, c, time) {
     m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, k * 0.85);
     m.visual.position.y = -m.legLenWorld * 0.06;
     m.visual.rotation.set(0.1 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
+  } else if (c.state === 5) {
+    // fighting stance: stand ground, lunge and swing at the zombie
+    W.uWalkPhase.value = 0.0;
+    m.phase = 0.0;
+    m.mat.color.copy(m.baseColor);
+    W.uPanic.value = 0.2 * swing;
+    m.visual.position.y = 0;
+    m.visual.rotation.set(0.04 + swing * 0.24, 0, swing * 0.08);
+    lunge = swing * 0.5;
   } else if (c.state === 1) {
     // panic run: arms thrown up, longer flailing stride
     const ph = c.t * 0.27 + m.seedPhase * 0.3;
@@ -1763,7 +2057,7 @@ function updateCivilianModel(m, c, time) {
     const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
     m.visual.position.y = -drop;
     m.visual.rotation.set(0.045 + s2 * 0.02, 0, sw * 0.03);
-  } else if (c.role === 2) {
+  } else if (c.pose === 2) {
     // asleep by the fire: lying on his back, breathing slowly
     W.uWalkPhase.value = 0.0;
     m.phase = 0.0;
@@ -1787,6 +2081,7 @@ function updateCivilianModel(m, c, time) {
     const scan = c.role === 1 ? Math.sin(time * 0.7 + m.seedPhase) * 0.22 : Math.sin(time * 0.5 + m.seedPhase * 2) * 0.08;
     m.visual.rotation.set(Math.sin(time * 0.8 + m.seedPhase) * 0.012, scan, Math.sin(time * 0.7 + m.seedPhase) * 0.014);
   }
+  m.visual.position.z = lunge;
 }
 
 // ── Canvas-generated decal textures ──────────────────────────────────────────────────────────
@@ -2152,6 +2447,8 @@ export class World3D {
     this.zombiePool = new Map();
     this.towerMap = new Map();
     this.projMap = new Map();
+    this.wallRoot = null;
+    this.wallSegs = [];
     this.boltItems = [];
     this.fires = [];
     this.fireLights = [];
@@ -2202,6 +2499,9 @@ export class World3D {
     const castle = buildCastle(this.mats);
     this.terrain = terrain;
     this.castle = castle;
+    this.wallRoot = castle.wallRoot;
+    this.wallSegs = castle.wallSegs;
+    this.scene.add(castle.wallRoot);
     const staticRoot = new THREE.Group();
     staticRoot.add(terrain.group, castle.group);
 
@@ -2534,6 +2834,60 @@ export class World3D {
     this.fireLightFlash(ev.x, ev.y, 4, 0x6fc8ff, 70, 0.24);
   }
 
+  syncWalls(wallSegs) {
+    if (!wallSegs || !this.wallSegs) return;
+    for (let i = 0; i < this.wallSegs.length && i < wallSegs.length; i++) {
+      const rec = this.wallSegs[i];
+      const st = wallSegs[i].state;
+      if (st === rec.state) continue;
+      const prev = rec.state;
+      rec.state = st;
+      for (let s = 0; s < 4; s++) rec.states[s].visible = s === st;
+      if (prev >= 0 && st > prev && st < 3) {
+        const a = rec.a0;
+        const rr = rec.kind === 0 ? 47.2 : 46.0;
+        const X = Math.cos(a) * rr, Z = Math.sin(a) * rr;
+        if (rec.kind === 0) {
+          this.spawnBurst(X, 4.0, Z, 8 + st * 5, { color: [0.58, 0.42, 0.25], speed: 4.2, life: 0.55, size: 0.7, gravity: -11, colorJitter: true });
+          this.spawnBurst(X, 6.5, Z, 5 + st * 2, { color: [1.0, 0.8, 0.5], speed: 3.2, life: 0.35, size: 0.55, gravity: -8 });
+        } else {
+          this.spawnBurst(X, 4.5, Z, 8 + st * 5, { color: [0.62, 0.61, 0.57], speed: 4.4, life: 0.6, size: 0.85, gravity: -12, colorJitter: true });
+        }
+        this.spawnSmoke(X, 3.0, Z, 4 + st * 2, { color: [0.32, 0.3, 0.26], size: 2.4, sizeEnd: 8, life: 1.6, alpha: 0.35, vy: 1.2, speed: 2.2 });
+        this.addShake(0.18 + st * 0.16);
+      }
+    }
+  }
+
+  eventWallHit(ev) {
+    const X = wx(ev.x), Z = wz(ev.y);
+    const kind = ev.c;
+    if (kind === 0) {
+      this.spawnBurst(X, 3.2, Z, 3, { color: [0.56, 0.4, 0.24], speed: 3.4, life: 0.34, size: 0.5, gravity: -10, colorJitter: true });
+      this.spawnBurst(X, 3.6, Z, 1, { color: [0.42, 0.32, 0.2], speed: 2.4, life: 0.3, size: 0.7, gravity: -8 });
+    } else {
+      this.spawnBurst(X, 3.6, Z, 3, { color: [0.66, 0.65, 0.6], speed: 3.2, life: 0.34, size: 0.55, gravity: -11, colorJitter: true });
+      this.spawnSmoke(X, 3.2, Z, 1, { color: [0.4, 0.38, 0.34], size: 1.2, sizeEnd: 3.4, life: 0.7, alpha: 0.28, vy: 0.8 });
+    }
+    this.addShake(0.04 + (ev.b || 0) * 0.0005);
+  }
+
+  eventWallBreak(ev) {
+    const kind = ev.b;
+    const X = wx(ev.x), Z = wz(ev.y);
+    const n = kind === 0 ? 26 : 30;
+    if (kind === 0) {
+      this.spawnBurst(X, 4.4, Z, n, { color: [0.58, 0.42, 0.25], speed: 6.2, life: 0.75, size: 0.95, gravity: -12, colorJitter: true });
+      this.spawnBurst(X, 5.5, Z, 10, { color: [0.36, 0.26, 0.16], speed: 4.4, life: 0.6, size: 0.7, gravity: -10 });
+    } else {
+      this.spawnBurst(X, 5.2, Z, n, { color: [0.62, 0.61, 0.57], speed: 5.8, life: 0.85, size: 1.15, gravity: -13, colorJitter: true });
+      this.spawnBurst(X, 3.0, Z, 8, { color: [0.46, 0.45, 0.42], speed: 4.0, life: 0.7, size: 0.9, gravity: -11 });
+    }
+    this.spawnSmoke(X, 3.4, Z, 12, { color: [0.34, 0.32, 0.28], size: 2.8, sizeEnd: 9, life: 2.2, alpha: 0.42, vy: 1.6, speed: 3.0 });
+    this.rings.spawn(X, Z, 8.5, kind === 0 ? 0xd0a060 : 0xcfd0d4, 0.5);
+    this.addShake(0.8);
+  }
+
   eventGateHit(ev) {
     const dmg = ev.b;
     const hx = wx(ev.z !== undefined ? ev.z : ev.x), hz = wz(ev.w !== undefined ? ev.w : ev.y);
@@ -2767,6 +3121,7 @@ export class World3D {
         this.scene.add(rec.root);
         this.civilianMap.set(c.id, rec);
       }
+      if (rec.swingT > 0) rec.swingT = Math.max(0, rec.swingT - (dt || 0));
       updateCivilianModel(rec, c, time);
     }
     for (const [id, rec] of this.civilianMap) {
@@ -2779,6 +3134,11 @@ export class World3D {
         this.civilianMap.delete(id);
       }
     }
+  }
+
+  civilianSwing(id) {
+    const rec = this.civilianMap.get(id);
+    if (rec) rec.swingT = 0.34;
   }
 
   eventInfect(ev) {

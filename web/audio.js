@@ -112,6 +112,24 @@ export class Audio {
       case 'hit':
         this.noise(0.06, 'bandpass', 900, 0.12, 500, 1.2);
         break;
+      case 'whack':
+        this.noise(0.08, 'bandpass', 720, 0.16, 340, 1.1);
+        this.tone(150 + Math.random() * 50, 0.09, 'triangle', 0.12, 70);
+        break;
+      case 'thud':
+        this.noise(0.09, 'lowpass', 520, 0.2, 180);
+        this.tone(110 + Math.random() * 40, 0.1, 'triangle', 0.14, 62);
+        break;
+      case 'stoneHit':
+        this.noise(0.07, 'bandpass', 1500, 0.13, 700, 1.6);
+        this.tone(180 + Math.random() * 60, 0.06, 'square', 0.05, 120);
+        break;
+      case 'crash':
+        this.noise(0.6, 'lowpass', 820, 0.6, 70);
+        this.tone(70, 0.5, 'sine', 0.45, 30);
+        this.noise(0.3, 'bandpass', 1300, 0.2, 350, 1.2);
+        this.tone(150, 0.22, 'triangle', 0.14, 55, 0.05);
+        break;
       case 'scream':
         this.tone(640 + Math.random() * 220, 0.24, 'sawtooth', 0.05, 1150 + Math.random() * 260);
         this.noise(0.18, 'bandpass', 1600, 0.055, 2700, 2.2);

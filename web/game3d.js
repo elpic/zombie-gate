@@ -29,6 +29,7 @@ let texts = [];
 let nextFxSeed = 1;
 let civTurnToastAt = -10;
 let lastScreamAt = -10;
+let lastWallSfxAt = 0;
 const heldKeys = new Set();
 let dragPan = null;
 let touchPan = null;
@@ -36,7 +37,8 @@ let touchPan = null;
 const EV = {
   SHOT: 1, HIT: 2, DIE: 3, EXPLOSION: 4, GATE_HIT: 5, WAVE_START: 6, WAVE_CLEAR: 7,
   BUILD: 8, UPGRADE: 9, SELL: 10, LIGHTNING: 11, SPLIT: 12, VICTORY: 13, DEFEAT: 14,
-  FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18, PANIC: 19,
+  FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18, PANIC: 19, SWING: 20,
+  WALL_BREAK: 21, WALL_HIT: 22,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
 
@@ -106,7 +108,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=6').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=7').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -124,9 +126,9 @@ function readSnapshot() {
     magic: u[0], version: u[1], seq: u[2], timeMs: u[3], phase: u[4], wave: u[5],
     gold: u[6], gateHp: u[7], gateMax: u[8], kills: u[9], score: u[10],
     aliveCount: u[11], spawnRemaining: u[12], waveTotal: u[13], evCount: u[14],
-    projCount: u[15], padCount: u[16], bossSpawned: u[18], civCount: u[19],
+    projCount: u[15], padCount: u[16], bossSpawned: u[18], civCount: u[19], wallCount: u[20],
   };
-  let o = 20;
+  let o = 21;
   const towers = [];
   for (let i = 0; i < 12; i++) {
     towers.push({
@@ -170,7 +172,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       t: u[o + 5] / 32,
@@ -178,7 +180,13 @@ function readSnapshot() {
     });
     o += 10;
   }
-  return { header, towers, events, enemies, projectiles, civilians };
+  const walls = [];
+  for (let i = 0; i < header.wallCount; i++) {
+    const packed = u[o];
+    walls.push({ kind: packed & 3, state: (packed >> 2) & 7, hp: u[o + 1] / 1000 });
+    o += 3;
+  }
+  return { header, towers, events, enemies, projectiles, civilians, walls };
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────────────────────
@@ -267,13 +275,33 @@ function handleEvent(ev) {
     case EV.HIT: {
       const src = ev.a, dmg = ev.b, ekind = ev.c;
       world.eventHit(ev);
-      if (src !== 1) audio.play('hit');
+      if (src !== 1 && src !== 4) audio.play('hit');
       if (dmg > 0 && (src >= 1 || fxRand() < 0.24)) {
         const big = dmg >= 35;
         addText(ev.x, ev.y, ekind === 2 ? 6.9 : ekind === 4 ? 7.6 : ekind === 7 ? 6.2 : 4.6, String(dmg),
           src === 2 ? '#aee8ff' : src === 3 ? '#c9d4ff' : src === 1 ? '#ffbf7a' : '#f2e6c8',
           big ? 13 : 10.5, big ? 0.95 : 0.7);
       }
+      break;
+    }
+    case EV.SWING: {
+      world.civilianSwing(ev.a);
+      if (fxRand() < 0.85) audio.play('whack');
+      break;
+    }
+    case EV.WALL_HIT: {
+      world.eventWallHit(ev);
+      if (realTime - lastWallSfxAt > 0.07) {
+        lastWallSfxAt = realTime;
+        audio.play(ev.c === 0 ? 'thud' : 'stoneHit');
+      }
+      break;
+    }
+    case EV.WALL_BREAK: {
+      world.eventWallBreak(ev);
+      audio.play('crash');
+      dmgPulse = Math.min(1.4, dmgPulse + 0.7);
+      toast(ev.b === 0 ? 'A gate has been smashed open!' : 'The wall has been breached!');
       break;
     }
     case EV.PANIC: {
@@ -873,6 +901,7 @@ function frame(ts) {
   world.syncZombies(state, realTime, fxDt);
   world.syncCivilians(state, realTime, fxDt);
   world.syncProjectiles(state, realTime, fxDt);
+  world.syncWalls(state.walls);
   world.update(dt, fxDt, realTime, state);
   world.render();
   drawOverlay(realTime);

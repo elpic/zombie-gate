@@ -24,8 +24,9 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 ## Play
 
 - **Goal:** survive 10 waves. Zombies spawn around the whole perimeter and steer freely toward
-  random points on the castle wall; each one that reaches the walls damages the keep. At 0 HP
-  the castle falls.
+  random points on the castle wall. They do **not** vanish on contact: they stop and tear at the
+  gate or wall segment in front of them until it breaks, pour through the breach and attack the
+  keep. At 0 keep HP the castle falls.
 - **Build:** click a tower card (or press `1`–`4`), then click an empty stone pad. Click a built
   tower to inspect / upgrade / sell it. Pads ring the outside walls and four sit in the courtyard.
 - **Controls:** `1`–`4` choose tower · `Click` build/select · `Space` start wave · `U` upgrade ·
@@ -41,6 +42,27 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 | Bombard (Mortar) | 115 | Lobs arcing iron shot with splash damage |
 | Frost Spire (Control) | 85 | Shatters into hoarfrost bursts that slow everything caught in them |
 | Storm Coil (Chain) | 140 | Instant lightning that chains between nearby zombies |
+
+### Breakable walls & gates
+
+The perimeter is **16 destructible segments** — eight timber gates (even segments, 180 HP) and
+eight stone-block wall stretches between them (odd segments, 280 HP). Every attack on a segment
+throws splinters/stone chips and shakes the camera, and each segment has four visible damage
+states:
+
+1. **Intact** — full timber double doors with iron bands, braces and strap; or a complete stone
+   block wall with cap slabs and merlons.
+2. **Cracked** — planks torn out with broken stumps hanging from the lintel, bent bands and a
+   knocked-out patch of stone blocks; one merlon tilts.
+3. **Heavily damaged** — only a few planks left, the doorway half open, blocked-up rubble; the
+   stone stretch has a ragged gap with tumbling blocks.
+4. **Breached** — the gate hangs in splinters / the wall stretch is open from ground to sky, with
+   fallen leaves, blocks and splinters piled outside. Zombies funnel through the middle of the
+   breach and head for the keep.
+
+Brutes, Fallen Guards and the Gatebreaker smash masonry fastest (18–30 damage per hit vs 4–6 for
+walkers/runners). The moment anything gets **inside** the walls, every tower — even one far across
+the valley — switches to shoot the intruders at the keep.
 
 ### Enemies
 
@@ -64,7 +86,7 @@ and stride).
 shuffle toward that easy prey; once they reach the camp they bite, then **stop to feed for a few
 seconds** before looking for another awake villager within ~130 px (lurching at 0.8× speed while
 chasing live prey). When no one is within reach they press on to the castle, because there may be
-people inside.
+people inside — and there they hack at the wall segment they reach rather than dying on it.
 
 ### Villagers & campfire
 
@@ -81,6 +103,12 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
   then **huddle together trembling** where they stopped instead of snapping back to their seats.
 - After a long calm (14 s) they cautiously walk back to the fire, and resume sitting / standing /
   sleeping. If danger returns they bolt again.
+- **Armed villagers fight back.** Six of the twelve carry weapons: two **spears** (including the
+  lookout, 34 px reach, 22 dmg), two **staves** (30 px, 16 dmg) and two wooden **clubs/palos**
+  (25 px, 12 dmg). Armed villagers hold their ground instead of fleeing: when a zombie closes
+  within 46 px they turn on it, swing with a visible lunge (the club is a real 3D stick in hand),
+  knock it back and **stun it for 0.6 s** — enough to kill a Shambler in a few blows and save the
+  camp. They still get bitten if the dead swarm them.
 - A villager who is bitten shivers through a 3-second infection countdown (bar above head) and
   turns into a **Turned** walker that joins the horde; the biter pauses to feed for ~3.4 s.
 - Fresh survivors refill empty spots at each new wave.
@@ -109,13 +137,16 @@ web/assets/tex/           generated PNGs (dead forest floor, dirt, cobble, stone
 The Blood core keeps its state behind an opaque `std.hot` handle. Exports (`zg_new`,
 `zg_reset`, `zg_place`, `zg_upgrade`, `zg_sell`, `zg_start_wave`, `zg_step`, `zg_snapshot`)
 take plain C ABI arguments. Each frame JS decodes a compact little-endian snapshot (HUD
-numbers, 12 tower records, enemies, projectiles, drained events) and drives the 3D scene:
-towers/projectiles/zombies are synced by id, events spawn muzzle flashes, explosions, frost
-bursts, lightning bolts, blood/toxic gas, decals and screen shake.
+numbers, 12 tower records, enemies, projectiles, 10 civilians, 16 wall-segment records and
+drained events) and drives the 3D scene: towers/projectiles/zombies are synced by id, wall
+segments swap damage meshes when their state changes, and events spawn muzzle flashes,
+explosions, frost bursts, lightning bolts, wall chips/collapses, blood/toxic gas, decals and
+screen shake.
 
 Zombies roam freely: Blood spawns each enemy at a random point on the map perimeter, assigns a
-random target point on the castle wall ring (192 px radius), and steers it toward that point
-with cheap per-neighbour separation so crowds spread out naturally. `t` tracks distance walked
+random wall segment and target point on its face, and steers it toward that point with cheap
+per-neighbour separation so crowds spread out naturally. Once a segment is breached, intruders
+slide to the breach centre, step through the gap and claw the keep. `t` tracks distance walked
 for walk-cycle animation and towers prioritise enemies closest to the castle. Only two cobbled
 roads exist in the world geometry (to the west and south-east gates), using the same cobble
 texture/scale as the courtyard floor. Procedural seeded low-poly mountain ridges frame the
@@ -128,12 +159,13 @@ horizon and change every restart.
   ACES tone mapping, shadow-mapped cool moon directional light, hemisphere + ambient fill, and
   ~18 dynamic point lights (castle tower braziers, keep, four roadside bonfires, a graveyard
   spirit light, built tower glows, muzzle/explosion/lightning flashes, projectile light, boss aura).
-- **Castle & terrain** — procedural 3D curtain wall with merlons, eight round wall towers with
-  crenellations, arrow-loop windows and slate cone roofs, eight gatehouses with timber doors and
-  braziers, a tiered central keep with turrets, banners and framed mullioned windows (warm/dim/
-  unlit mix); two complete cobbled roads with shoulders/kerbs, circular courtyard; dead forest
-  props and seeded procedural mountain ridges framing the horizon, merged by material into a
-  handful of static draw calls.
+- **Castle & terrain** — a destructible perimeter of 16 separate segments (8 stone piers-and-lintel
+  gatehouses with timber doors and braziers, and 8 stone-block wall stretches) each pre-built in
+  four damage-state meshes and swapped live as Blood reports damage; eight round wall towers with
+  crenellations, arrow-loop windows and slate cone roofs; a tiered central keep with turrets,
+  banners and framed mullioned windows (warm/dim/unlit mix); two complete cobbled roads with
+  shoulders/kerbs, circular courtyard; dead forest props and seeded procedural mountain ridges
+  framing the horizon. Static geometry is merged by material into a handful of draw calls.
 - **Fire & windows** — crossed-quad procedural flame shader with layered orange/yellow/white
   tongues, sway and turbulence on every brazier/bonfire, embers/smoke, flickering pooled lights;
   framed castle windows with stone sills/lintels, recesses, iron mullions and arrow slits.
