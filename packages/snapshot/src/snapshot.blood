@@ -161,7 +161,7 @@ pub fn encode_snapshot(mut st: zombie_gate.game.GameState, mut out: [u8]) -> i32
             let state_code = person.snapshot_state_code()
             let timer = person.condition_timer()
             put_u32(mut out, offset, person.id); offset += 4u64
-            let packed = person.variant + state_code * 8 + person.role.code() * 64 + person.pose.code() * 256 + person.weapon.code() * 1024 + (if person.traits.is_miedoso { 1 } else { 0 }) * 4096 + (if person.traits.will_cull_infected { 1 } else { 0 }) * 8192
+            let packed = person.variant + state_code * 8 + person.role.code() * 64 + person.pose.code() * 256 + person.weapon.code() * 1024 + (if person.traits.is_miedoso { 1 } else { 0 }) * 4096 + (if person.traits.will_cull_infected { 1 } else { 0 }) * 8192 + (person.experience.level() % 16) * 16384
             put_u32(mut out, offset, packed.to_u32()); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.x)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.y)); offset += 4u64

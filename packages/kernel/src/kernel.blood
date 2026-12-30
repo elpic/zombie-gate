@@ -149,6 +149,7 @@ pub fn EventKind.code(this: EventKind) -> i32 {
         .WallBreached => 21,
         .WallDamaged => 22,
         .VillagerCulled => 23,
+        .VillagerResisted => 24,
     }
 }
 

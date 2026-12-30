@@ -51,6 +51,7 @@ pub struct Civilian {
     pub pose: Pose,
     pub weapon: Weapon,
     pub traits: PersonTraits,
+    pub experience: Experience,
     pub variant: i32,
     pub activity: Activity,
     pub position: zombie_gate.core.Position,
@@ -113,6 +114,11 @@ pub fn Civilian.is_awake_prey(this: Civilian) -> bool {
 
 pub fn Civilian.can_fight(this: Civilian) -> bool {
     this.is_healthy() && this.weapon != Weapon.None && !this.traits.is_miedoso
+}
+
+/// Weapon damage scaled by the person's combat experience.
+pub fn Civilian.attack_damage(this: Civilian) -> f64 {
+    this.weapon.damage() * this.experience.damage_multiplier()
 }
 
 /// Snapshot state code: 0 at ease, 1 panic, 2 infected, 3 huddle, 4 return, 5 fight, 6 dead body.
@@ -209,6 +215,7 @@ pub fn Civilian.new(id: u32, role: CivilianRole, pose: Pose, weapon: Weapon, var
         pose: pose,
         weapon: weapon,
         traits: traits,
+        experience: Experience.new(),
         variant: variant,
         activity: Activity.AtEase,
         position: home_position,

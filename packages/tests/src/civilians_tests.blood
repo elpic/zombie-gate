@@ -572,3 +572,75 @@ test "willing villagers cull someone who looks infected; unwilling ones leave th
     assert sick_after.is_infected()
     assert sick_after.is_present()
 }
+
+test "villagers gain experience from kills and surviving waves, improving damage without immunity" {
+    // experience progression curve
+    let xp = zombie_gate.civilians.Experience.new()
+    assert xp.level() == 1
+    assert xp.damage_multiplier() == 1.0
+    assert xp.bite_resistance() == 0.0
+    let veteran = zombie_gate.civilians.Experience.new()
+    veteran.gain(60u32)
+    assert veteran.level() == 2
+    assert veteran.damage_multiplier() > 1.0
+    assert veteran.bite_resistance() > 0.0
+    veteran.gain(100000u32)
+    assert veteran.level() <= 8
+    assert veteran.bite_resistance() <= 0.4
+    assert veteran.bite_resistance() < 1.0
+    // killing a walker grants the killer experience
+    let st = new_state(63u64)
+    disarm_camp(mut st)
+    let killer = st.civilians[0]
+    let pi = 0u64
+    while pi < st.civilians.len() {
+        let c = st.civilians[pi]
+        if c.role == zombie_gate.civilians.CivilianRole.Camper {
+            killer = c
+            break
+        }
+        pi += 1
+    }
+    pi = 0u64
+    while pi < st.civilians.len() {
+        let c = st.civilians[pi]
+        if c.id == killer.id {
+            c.traits.is_miedoso = false
+            c.traits.will_cull_infected = false
+            c.weapon = zombie_gate.civilians.Weapon.Club
+            st.civilians[pi] = c
+        } else {
+            c.traits.will_cull_infected = false
+            st.civilians[pi] = c
+        }
+        pi += 1
+    }
+    // find killer's stored version after mutation
+    let k = st.civilians[0]
+    pi = 0u64
+    while pi < st.civilians.len() {
+        if st.civilians[pi].id == killer.id { k = st.civilians[pi] }
+        pi += 1
+    }
+    let id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, k.position.x + 14.0, k.position.y, 0.25, 0.6)
+    assert id != 0u32
+    let steps = 0u64
+    while steps < 300u64 && k.experience.points == 0u32 {
+        zombie_gate.game.tick(mut st, zombie_gate.core.FIXED_STEP_SECONDS * 3.0)
+        steps += 1
+        pi = 0u64
+        while pi < st.civilians.len() {
+            if st.civilians[pi].id == killer.id { k = st.civilians[pi] }
+            pi += 1
+        }
+    }
+    assert k.experience.points > 0u32
+    // surviving a wave grants everyone still alive experience
+    let st2 = new_state(64u64)
+    let someone = st2.civilians[0]
+    let before = someone.experience.points
+    zombie_gate.game.publish(mut st2, zombie_gate.core.DomainEvent.WaveCleared { wave: 1 })
+    zombie_gate.game.dispatch_pending_events(mut st2)
+    let after = st2.civilians[0].experience.points
+    assert after > before
+}

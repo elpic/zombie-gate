@@ -44,7 +44,7 @@ const EV = {
   SHOT: 1, HIT: 2, DIE: 3, EXPLOSION: 4, GATE_HIT: 5, WAVE_START: 6, WAVE_CLEAR: 7,
   BUILD: 8, UPGRADE: 9, SELL: 10, LIGHTNING: 11, SPLIT: 12, VICTORY: 13, DEFEAT: 14,
   FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18, PANIC: 19, SWING: 20,
-  WALL_BREAK: 21, WALL_HIT: 22, VILLAGER_CULLED: 23,
+  WALL_BREAK: 21, WALL_HIT: 22, VILLAGER_CULLED: 23, VILLAGER_RESISTED: 24,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
 
@@ -114,7 +114,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=25').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=26').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -213,7 +213,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1, willCullInfected: (packed >> 13) & 1,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1, willCullInfected: (packed >> 13) & 1, level: (packed >> 14) & 15,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       distanceWalked: u[o + 5] / 32,
@@ -340,6 +340,11 @@ function handleEvent(ev) {
         lastWallNumAt = realTime;
         addText(ev.x, ev.y, 12.6, '-' + Math.round(ev.b / 10), ev.c === 0 ? '#ffd9a0' : '#dfe6f5', 12.5, 0.8);
       }
+      break;
+    }
+    case EV.VILLAGER_RESISTED: {
+      audio.play('hit');
+      addText(ev.x, ev.y, 6.9, 'RESISTED!', '#b8e8a8', 11.5, 1.0);
       break;
     }
     case EV.VILLAGER_CULLED: {
@@ -709,6 +714,24 @@ function drawOverlay(time) {
       ctx.strokeText('!', p.x, p.y);
       ctx.fillStyle = '#ffd27a';
       ctx.fillText('!', p.x, p.y);
+    } else if (c.level > 1 && c.state !== 6 && c.state !== 2) {
+      const p = world.project(c.x, c.y, 7.7);
+      if (p.visible) {
+        ctx.font = '700 10px "Avenir Next", system-ui, sans-serif';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.strokeText('Lv' + c.level, p.x, p.y);
+        ctx.fillStyle = '#ffd77a';
+        ctx.fillText('Lv' + c.level, p.x, p.y);
+      }
+      if (c.pose === 2) {
+        const p2 = world.project(c.x, c.y, 2.3);
+        if (p2.visible) {
+          ctx.font = '600 11px "Avenir Next", system-ui, sans-serif';
+          ctx.globalAlpha = 0.75; ctx.fillStyle = '#b9cdf0';
+          ctx.fillText('z z', p2.x + 6, p2.y - 4 + Math.sin(time * 1.4 + c.id) * 2);
+          ctx.globalAlpha = 1;
+        }
+      }
     } else if (c.pose === 2 && c.state !== 6) {
       const p = world.project(c.x, c.y, 2.3);
       if (!p.visible) continue;

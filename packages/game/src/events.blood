@@ -63,6 +63,17 @@ fn handle_event(mut st: GameState, event: zombie_gate.core.DomainEvent) {
         .WaveCleared { wave } => {
             let bonus = 35 + wave * 5
             st.gold += bonus
+            // everyone still standing learns from surviving the wave
+            let xp_amount = (15 + wave * 5).to_u32()
+            let ci = 0u64
+            while ci < st.civilians.len() {
+                let person = st.civilians[ci]
+                if person.is_alive() {
+                    person.experience.gain(xp_amount)
+                    st.civilians[ci] = person
+                }
+                ci += 1
+            }
             zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.WaveCleared, wave, bonus, 0, 0.0, 0.0, 0.0, 0.0)
             if wave >= zombie_gate.core.WAVE_COUNT {
                 st.phase = zombie_gate.core.GamePhase.Victory

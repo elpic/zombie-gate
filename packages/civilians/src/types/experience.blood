@@ -1,0 +1,32 @@
+/// Combat experience: points earned by killing zombies and surviving waves.
+namespace zombie_gate.civilians;
+
+@derive(Copy)
+pub struct Experience {
+    pub points: u32,
+}
+
+pub fn Experience.new() -> Experience {
+    Experience { points: 0u32 }
+}
+
+/// Level rises every 60 XP, capped at 8.
+pub fn Experience.level(this: Experience) -> i32 {
+    let raw = 1i32 + (this.points / 60u32).to_i32()
+    if raw > 8 { 8 } else { raw }
+}
+
+pub fn Experience.gain(mut this: Experience, amount: u32) {
+    this.points += amount
+}
+
+/// Higher level hits harder (up to +84% at level 8).
+pub fn Experience.damage_multiplier(this: Experience) -> f64 {
+    1.0 + 0.12 * (this.level() - 1).to_f64()
+}
+
+/// Higher level sometimes shrugs off an infection bite, but is never immune (capped at 40%).
+pub fn Experience.bite_resistance(this: Experience) -> f64 {
+    let chance = 0.05 * (this.level() - 1).to_f64()
+    if chance > 0.4 { 0.4 } else { chance }
+}

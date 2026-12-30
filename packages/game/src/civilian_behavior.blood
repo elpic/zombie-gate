@@ -1,11 +1,17 @@
 namespace zombie_gate.game;
 
 pub fn infect(mut this: zombie_gate.civilians.Civilian, mut st: GameState, biter_x: f64, biter_y: f64, infectivity: f64) -> zombie_gate.civilians.Civilian {
+    let resistance = this.experience.bite_resistance()
+    if resistance > 0.0 && st.rng.unit() < resistance {
+        this.facing.radians = std.f64.atan2(biter_y - this.position.y, biter_x - this.position.x)
+        emit(mut st, zombie_gate.core.EventKind.VillagerResisted, this.id.to_i32(), 0, 0, this.position.x, this.position.y, 0.0, 0.0)
+        return this
+    }
     let infection = zombie_gate.civilians.Infection.from_bite(infectivity, st.rng.unit())
     this.condition = zombie_gate.civilians.Condition.Infected { infection: infection }
     this.activity = zombie_gate.civilians.Activity.AtEase
     this.facing.radians = std.f64.atan2(biter_y - this.position.y, biter_x - this.position.x)
-    zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.VillagerInfected { variant: this.variant, position: this.position, infectivity: infection.severity })
+    publish(mut st, zombie_gate.core.DomainEvent.VillagerInfected { variant: this.variant, position: this.position, infectivity: infection.severity })
     this
 }
 
@@ -25,7 +31,7 @@ pub fn advance_condition(mut this: zombie_gate.civilians.Civilian, mut st: GameS
         .Dead { infection } => {
             let updated = infection
             if updated.reanimation_timer.tick(delta) {
-                zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.VillagerTurned { variant: this.variant, position: this.position })
+                publish(mut st, zombie_gate.core.DomainEvent.VillagerTurned { variant: this.variant, position: this.position })
                 this.condition = zombie_gate.civilians.Condition.Turned
             } else {
                 this.condition = zombie_gate.civilians.Condition.Dead { infection: updated }
@@ -134,8 +140,12 @@ fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: GameSt
     if best_index < st.enemies.len() {
         let target = st.enemies[best_index]
         let target_id = target.id
-        zombie_gate.game.apply_damage(mut st, best_index, this.weapon.damage(), 4)
+        let target_reward = target.reward.gold
+        apply_damage(mut st, best_index, this.attack_damage(), 4)
         let after = st.enemies[best_index]
+        if !after.is_alive() {
+            this.experience.gain((10 + target_reward).to_u32())
+        }
         if after.is_alive() {
             let dx = after.position.x - this.position.x
             let dy = after.position.y - this.position.y
@@ -147,14 +157,14 @@ fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: GameSt
             after.status.stun_timer = zombie_gate.core.Timer.starting(zombie_gate.civilians.STUN_SECONDS)
             st.enemies[best_index] = after
         }
-        zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, aim_x, aim_y)
+        emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, aim_x, aim_y)
         this.attack_cooldown = zombie_gate.core.Timer.starting(this.weapon.cooldown())
     }
     this
 }
 
 fn begin_panic(mut st: GameState, mut this: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.Civilian {
-    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerPanicked, this.variant, this.role.code(), this.snapshot_state_code(), this.position.x, this.position.y, 0.0, 0.0)
+    emit(mut st, zombie_gate.core.EventKind.VillagerPanicked, this.variant, this.role.code(), this.snapshot_state_code(), this.position.x, this.position.y, 0.0, 0.0)
     this.activity = zombie_gate.civilians.Activity.Panicking
     this.calm_timer = zombie_gate.core.Timer.finished()
     this
@@ -398,8 +408,8 @@ fn cull_infected(mut this: zombie_gate.civilians.Civilian, mut st: GameState, ta
             }
             let cooldown = if this.weapon == zombie_gate.civilians.Weapon.None { zombie_gate.civilians.CULL_UNARMED_COOLDOWN_SECONDS } else { this.weapon.cooldown() }
             this.attack_cooldown = zombie_gate.core.Timer.starting(cooldown)
-            zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target.target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, target.position.x, target.position.y)
-            zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerCulled, this.id.to_i32(), target.target_id.to_i32(), 0, target.position.x, target.position.y, 0.0, 0.0)
+            emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target.target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, target.position.x, target.position.y)
+            emit(mut st, zombie_gate.core.EventKind.VillagerCulled, this.id.to_i32(), target.target_id.to_i32(), 0, target.position.x, target.position.y, 0.0, 0.0)
         }
     } else {
         this.move_towards(target.position.x, target.position.y, zombie_gate.civilians.WALK_SPEED * 2.0, delta)
