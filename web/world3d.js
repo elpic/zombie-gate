@@ -2035,14 +2035,27 @@ function updateCivilianModel(m, c, time) {
     m.visual.position.y = -m.legLenWorld * 0.06;
     m.visual.rotation.set(0.1 + k * 0.14 + Math.sin(time * 21 + m.seedPhase) * 0.035, Math.sin(time * 5 + m.seedPhase) * 0.12, Math.sin(time * 27 + m.seedPhase) * 0.06);
   } else if (c.state === 5) {
-    // fighting stance: stand ground, lunge and swing at the zombie
-    W.uWalkPhase.value = 0.0;
-    m.phase = 0.0;
-    m.mat.color.copy(m.baseColor);
-    W.uPanic.value = 0.2 * swing;
-    m.visual.position.y = 0;
-    m.visual.rotation.set(0.04 + swing * 0.24, 0, swing * 0.08);
-    lunge = swing * 0.5;
+    if (m.moving) {
+      // charging toward the threatened part of the wall / chasing an intruder
+      const ph = c.t * 0.27 + m.seedPhase * 0.3;
+      m.phase = ph;
+      W.uWalkPhase.value = ph;
+      m.mat.color.copy(m.baseColor);
+      const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
+      const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
+      m.visual.position.y = -drop;
+      m.visual.rotation.set(0.06 + s2 * 0.02, 0, sw * 0.035);
+      lunge = swing * 0.35;
+    } else {
+      // fighting stance: stand ground, lunge and swing at the zombie
+      W.uWalkPhase.value = 0.0;
+      m.phase = 0.0;
+      m.mat.color.copy(m.baseColor);
+      W.uPanic.value = 0.2 * swing;
+      m.visual.position.y = 0;
+      m.visual.rotation.set(0.04 + swing * 0.24, 0, swing * 0.08);
+      lunge = swing * 0.5;
+    }
   } else if (c.state === 1) {
     // panic run: arms thrown up, longer flailing stride
     const ph = c.t * 0.27 + m.seedPhase * 0.3;
@@ -3175,6 +3188,8 @@ export class World3D {
         this.civilianMap.set(c.id, rec);
       }
       if (rec.swingT > 0) rec.swingT = Math.max(0, rec.swingT - (dt || 0));
+      rec.moving = rec.px !== undefined && Math.hypot(c.x - rec.px, c.y - rec.py) > 0.02;
+      rec.px = c.x; rec.py = c.y;
       updateCivilianModel(rec, c, time);
     }
     for (const [id, rec] of this.civilianMap) {

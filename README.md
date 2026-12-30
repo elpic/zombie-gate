@@ -111,10 +111,20 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
   sleeping. If danger returns they bolt again.
 - **Armed villagers fight back.** Six of the twelve carry weapons: two **spears** (including the
   lookout, 34 px reach, 22 dmg), two **staves** (30 px, 16 dmg) and two wooden **clubs/palos**
-  (25 px, 12 dmg). Armed villagers hold their ground instead of fleeing: when a zombie closes
-  within 46 px they turn on it, swing with a visible lunge (the club is a real 3D stick in hand),
-  knock it back and **stun it for 0.6 s** — enough to kill a Shambler in a few blows and save the
-  camp. They still get bitten if the dead swarm them.
+  (25 px, 12 dmg). Brave armed villagers hold their ground: when a zombie closes within 46 px
+  they turn on it, swing with a visible lunge (the club is a real 3D stick in hand), knock it
+  back and **stun it for 0.6 s** — enough to kill a Shambler in a few blows and save the camp.
+  They still get bitten if the dead swarm them.
+- **Miedoso (fearfulness).** Every person — camp villager or castle guard — rolls whether they
+  are *miedoso* when they spawn (~38%). A miedoso armed villager **will not use their weapon**:
+  they bolt with the rest of the panicking camp, huddle, and only come back after the calm.
+  Miedoso guards do the same inside the walls: they flee around the courtyard, cower, and creep
+  back to their post once it is quiet.
+- **Castle guards.** Four medieval guards are posted in the courtyard. Brave ones sprint to
+  whichever stretch of wall is under attack (stopping just inside the curtain wall to thrust
+  spears/staves/clubs out at the attackers, knocking them back and stunning them), chase zombies
+  that have breached inside, and walk back to their posts when the walls are quiet again. Like
+  everyone else they can be bitten and turn.
 - A villager who is bitten shivers through a 3-second infection countdown (bar above head) and
   turns into a **Turned** walker that joins the horde; the biter pauses to feed for ~3.4 s.
 - Fresh survivors refill empty spots at each new wave.

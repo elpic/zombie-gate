@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
 import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=2';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=3';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -109,7 +109,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=8').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=9').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -173,7 +173,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       t: u[o + 5] / 32,
@@ -713,9 +713,14 @@ function updateDOM() {
   $('scoreText').textContent = `${h.score} pts`;
   const civEl = $('civText');
   if (civEl) {
-    const n = (state.civilians || []).length;
-    civEl.textContent = n === 0 ? 'no villagers left' : `${n} villager${n === 1 ? '' : 's'}`;
-    civEl.style.color = n === 0 ? '#c96a5a' : '';
+    const civs = state.civilians || [];
+    const villagers = civs.filter((c) => c.role !== 3).length;
+    const guards = civs.filter((c) => c.role === 3).length;
+    const parts = [];
+    if (villagers > 0) parts.push(`${villagers} villager${villagers === 1 ? '' : 's'}`);
+    if (guards > 0) parts.push(`${guards} guard${guards === 1 ? '' : 's'}`);
+    civEl.textContent = parts.length ? parts.join(' · ') : 'no villagers left';
+    civEl.style.color = parts.length ? '' : '#c96a5a';
   }
   $('waveLabel').textContent = `WAVE ${Math.min(WAVES, Math.max(1, h.wave === 0 ? 1 : h.wave))} / ${WAVES}`;
   let phaseTxt = 'Prepare your defenses';
