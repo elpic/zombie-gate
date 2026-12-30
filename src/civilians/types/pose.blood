@@ -7,7 +7,7 @@ pub enum Pose {
     Lying,
 }
 
-pub fn Pose.code(this: Pose) -> i32 {
+pub fn Pose.code(this: zombie_gate.civilians.Pose) -> i32 {
     match this {
         .Standing => 0,
         .Sitting => 1,

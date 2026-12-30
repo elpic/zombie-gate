@@ -1,8 +1,8 @@
-namespace zombie_gate.towers;
+namespace zombie_gate.projectiles;
 
 @derive(Copy)
 pub struct ProjectileImpact {
     pub damage: f64,
     pub splash_radius: f64,
-    pub slowdown: SlowEffect,
+    pub slowdown: zombie_gate.projectiles.SlowEffect,
 }

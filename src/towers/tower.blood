@@ -14,9 +14,9 @@ pub fn turn_towards(current: f64, desired: f64, max_step: f64) -> f64 {
 
 @derive(Copy)
 pub struct Tower {
-    pub kind: TowerKind,
+    pub kind: zombie_gate.towers.TowerKind,
     pub level: i32,
-    pub blueprint: TowerBlueprint,
+    pub blueprint: zombie_gate.towers.TowerBlueprint,
     pub position: zombie_gate.core.Position,
     pub cooldown: zombie_gate.core.Timer,
     pub facing: zombie_gate.core.Heading,
@@ -24,9 +24,9 @@ pub struct Tower {
     pub invested_gold: i32,
 }
 
-pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
-    Tower {
-        kind: TowerKind.Empty,
+pub fn Tower.empty(at: zombie_gate.core.Position) -> zombie_gate.towers.Tower {
+    zombie_gate.towers.Tower {
+        kind: zombie_gate.towers.TowerKind.Empty,
         level: 0,
         blueprint: empty_blueprint(),
         position: at,
@@ -37,25 +37,25 @@ pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
     }
 }
 
-pub fn Tower.is_built(this: Tower) -> bool {
-    this.kind != TowerKind.Empty
+pub fn Tower.is_built(this: zombie_gate.towers.Tower) -> bool {
+    this.kind != zombie_gate.towers.TowerKind.Empty
 }
 
-pub fn Tower.stats(this: Tower) -> TowerStats {
+pub fn Tower.stats(this: zombie_gate.towers.Tower) -> zombie_gate.towers.TowerStats {
     let lv = if this.level < 1 { 1 } else { this.level }
     if lv >= 3 { this.blueprint.level_stats[2u64] } else { this.blueprint.level_stats[(lv - 1).to_u64()] }
 }
 
-pub fn Tower.upgrade_cost(this: Tower) -> i32 {
+pub fn Tower.upgrade_cost(this: zombie_gate.towers.Tower) -> i32 {
     if this.level <= 1 { this.blueprint.upgrade_costs[0u64] } else if this.level == 2 { this.blueprint.upgrade_costs[1u64] } else { 0 }
 }
 
-pub fn Tower.sell_value(this: Tower) -> i32 {
+pub fn Tower.sell_value(this: zombie_gate.towers.Tower) -> i32 {
     (this.invested_gold * 7) / 10
 }
 
 /// One simulation step for this tower: recoil, target acquisition, aiming and firing.
-pub fn Tower.tick(mut this: Tower, mut st: zombie_gate.core.GameState, pad_index: u64, delta: f64) -> Tower {
+pub fn Tower.tick(mut this: zombie_gate.towers.Tower, mut st: zombie_gate.core.GameState, pad_index: u64, delta: f64) -> zombie_gate.towers.Tower {
     if !this.is_built() {
         return this
     }
@@ -82,7 +82,7 @@ pub fn Tower.tick(mut this: Tower, mut st: zombie_gate.core.GameState, pad_index
 }
 
 impl zombie_gate.core.Autonomous for Tower {
-    fn advance(mut this: Tower, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Tower {
+    fn advance(mut this: zombie_gate.towers.Tower, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> zombie_gate.towers.Tower {
         this.tick(mut st, index, delta)
     }
 }
@@ -113,7 +113,7 @@ fn find_target(st: zombie_gate.core.GameState, x: f64, y: f64, range: f64) -> i3
 
 // ── Shots ────────────────────────────────────────────────────────────────────────────────────
 
-fn fire_tesla(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, stats: TowerStats, target_index: i32) {
+fn fire_tesla(mut st: zombie_gate.core.GameState, pad_index: u64, tower: zombie_gate.towers.Tower, stats: zombie_gate.towers.TowerStats, target_index: i32) {
     let pad_x = zombie_gate.core.PAD_X[pad_index]
     let pad_y = zombie_gate.core.PAD_Y[pad_index]
     let hit_ids: [u32; 8] = [0u32; 8]
@@ -172,7 +172,7 @@ fn fire_tesla(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, 
     let _ = tower.level
 }
 
-fn spawn_shot(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, stats: TowerStats, target: zombie_gate.enemies.Enemy) {
+fn spawn_shot(mut st: zombie_gate.core.GameState, pad_index: u64, tower: zombie_gate.towers.Tower, stats: zombie_gate.towers.TowerStats, target: zombie_gate.enemies.Enemy) {
     let angle = std.f64.atan2(target.position.y - tower.position.y, target.position.x - tower.position.x)
     let muzzle = zombie_gate.core.Position.at(tower.position.x + std.f64.cos(angle) * 26.0, tower.position.y + std.f64.sin(angle) * 26.0)
     if stats.projectile_kind == 3 {
@@ -188,11 +188,11 @@ fn spawn_shot(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, 
     let id = st.next_projectile_id
     st.next_projectile_id += 1
     let projectile = if stats.projectile_kind == 1 {
-        Projectile.mortar(id, pad_index.to_i32(), muzzle, target, stats)
+        zombie_gate.projectiles.Projectile.mortar(id, pad_index.to_i32(), muzzle, target, stats)
     } else if stats.projectile_kind == 2 {
-        Projectile.frost_shard(id, pad_index.to_i32(), muzzle, target, stats)
+        zombie_gate.projectiles.Projectile.frost_shard(id, pad_index.to_i32(), muzzle, target, stats)
     } else {
-        Projectile.bolt(id, pad_index.to_i32(), muzzle, target, stats)
+        zombie_gate.projectiles.Projectile.bolt(id, pad_index.to_i32(), muzzle, target, stats)
     }
     st.projectiles.push(projectile)
 }

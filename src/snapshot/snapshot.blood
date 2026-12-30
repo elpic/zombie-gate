@@ -147,7 +147,7 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
             put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.destination.y)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.motion.flight.elapsed_fraction(), 1000.0)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.impact.splash_radius, 32.0)); offset += 4u64
-            put_u32(mut out, offset, if projectile.kind == zombie_gate.towers.ProjectileKind.FrostShard { 1u32 } else { 0u32 }); offset += 4u64
+            put_u32(mut out, offset, if projectile.kind == zombie_gate.projectiles.ProjectileKind.FrostShard { 1u32 } else { 0u32 }); offset += 4u64
             put_u32(mut out, offset, 0u32); offset += 4u64
         }
         projectile_index += 1

@@ -134,36 +134,35 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/core/           namespace zombie_gate.core
-  kernel.blood        layout constants, math/encoding helpers, emit
-  autonomous.blood    Autonomous trait
-  game_state.blood    GameState, publish
-  life.blood health.blood timer.blood position.blood heading.blood
-  game_phase.blood event_kind.blood event.blood domain_event.blood
-  player_command.blood logged_command.blood
-src/walls/          namespace zombie_gate.walls
+src/core/                     namespace zombie_gate.core
+  kernel.blood autonomous.blood game_state.blood
+  values/       life health timer position heading game_phase
+  events/       event_kind event domain_event
+  commands/     player_command logged_command
+src/walls/                    namespace zombie_gate.walls
   wall_kind.blood wall_segment.blood wall_geometry.blood
-src/enemies/        namespace zombie_gate.enemies
-  enemy_kind.blood gait.blood enemy_blueprint.blood enemy_mission.blood
-  movement.blood enemy_attack.blood armor.blood bounty.blood enemy_status.blood
-  enemy.blood prey_spot.blood
-src/towers/         namespace zombie_gate.towers
-  tower_kind.blood tower_stats.blood tower_blueprint.blood tower_model.blood
-  watchtower.blood bombard.blood frost_spire.blood storm_coil.blood
-  tower.blood projectile.blood projectile_kind.blood projectile_id.blood
-  pad_reference.blood target_enemy.blood slow_effect.blood projectile_path.blood
-  projectile_motion.blood projectile_impact.blood
-src/civilians/      namespace zombie_gate.civilians
-  civilian.blood civilian_role.blood pose.blood weapon.blood activity.blood
-  infection.blood condition.blood threat.blood person_traits.blood cull_target.blood
-src/dynamics/       namespace zombie_gate.dynamics
+src/enemies/                  namespace zombie_gate.enemies
+  enemy.blood
+  kinds/        enemy_kind gait enemy_blueprint
+  attributes/   enemy_mission movement enemy_attack armor bounty enemy_status prey_spot
+src/towers/                   namespace zombie_gate.towers
+  tower.blood tower_kind.blood tower_stats.blood tower_blueprint.blood tower_model.blood
+  kinds/        watchtower bombard frost_spire storm_coil
+src/projectiles/              namespace zombie_gate.projectiles
+  projectile.blood (Projectile + ProjectileKind) projectile_id.blood pad_reference.blood
+  target_enemy.blood slow_effect.blood projectile_path.blood projectile_motion.blood
+  projectile_impact.blood
+src/civilians/                namespace zombie_gate.civilians
+  civilian.blood
+  types/        civilian_role pose weapon activity infection condition threat
+                person_traits cull_target
+src/dynamics/                 namespace zombie_gate.dynamics
   state.blood population.blood combat.blood events.blood waves.blood
   commands.blood replay.blood tick.blood
-src/snapshot/       namespace zombie_gate.snapshot
+src/snapshot/                 namespace zombie_gate.snapshot
   snapshot.blood replay.blood
-src/api/            namespace zombie_gate.api
-  api.blood           driving port (protocol_version, new_game, build_tower, …, save_progress, load_progress)
-src/tests/*_tests.blood  native tests in zombie_gate.tests.* namespaces
+src/api/api.blood             namespace zombie_gate.api (driving port)
+src/tests/*_tests.blood       native tests in zombie_gate.tests.* namespaces
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
 web/world3d.js            Three.js world: procedural castle/terrain/props, towers, GLB zombie characters
@@ -219,9 +218,11 @@ horizon and change every restart.
 ### One type per file & dependency tracking
 
 Every domain type/object has its own file under its namespace folder. Blood 0.0.26 has no
-`import`/`use` keyword (the compiler rejects both): files in the same namespace resolve sibling
-symbols directly, while cross-module references are written fully qualified
-(`zombie_gate.dynamics.apply_damage(...)`) inside the functions that use them. The compiler tracks
+`import`/`use` keyword (the compiler rejects both), so every type reference is written fully
+qualified where it is used (`zombie_gate.core.Position`, `zombie_gate.towers.TowerKind`, …),
+including same-namespace siblings; cross-module calls are fully qualified too
+(`zombie_gate.dynamics.apply_damage(...)`). This makes the compiler's symbol dependency graph
+explicit and file-accurate. The compiler tracks
 these symbol references to build the dependency graph, so targeted test runs are fast, e.g.
 `blood test src/towers/storm_coil.blood` picks only the tests that reach `StormCoil`.
 

@@ -5,8 +5,8 @@ namespace zombie_gate.civilians;
 @derive(Copy)
 pub enum Condition {
     Healthy,
-    Infected { infection: Infection },
-    Dead { infection: Infection },
+    Infected { infection: zombie_gate.civilians.Infection },
+    Dead { infection: zombie_gate.civilians.Infection },
     Turned,
     Executed,
 }

@@ -2,17 +2,17 @@
 namespace zombie_gate.towers;
 
 pub trait TowerModel {
-    fn blueprint(this: Self) -> TowerBlueprint
+    fn blueprint(this: Self) -> zombie_gate.towers.TowerBlueprint
 }
 
-pub fn empty_blueprint() -> TowerBlueprint {
-    let zero = TowerStats.none()
-    TowerBlueprint { kind: TowerKind.Empty, base_cost: 0, upgrade_costs: [0, 0], level_stats: [zero, zero, zero] }
+pub fn empty_blueprint() -> zombie_gate.towers.TowerBlueprint {
+    let zero = zombie_gate.towers.TowerStats.none()
+    zombie_gate.towers.TowerBlueprint { kind: zombie_gate.towers.TowerKind.Empty, base_cost: 0, upgrade_costs: [0, 0], level_stats: [zero, zero, zero] }
 }
 
-pub fn tower_from_model<M: TowerModel>(model: M, gold_spent: i32, at: zombie_gate.core.Position) -> Tower {
+pub fn tower_from_model<M: zombie_gate.towers.TowerModel>(model: M, gold_spent: i32, at: zombie_gate.core.Position) -> zombie_gate.towers.Tower {
     let blueprint = model.blueprint()
-    Tower {
+    zombie_gate.towers.Tower {
         kind: blueprint.kind,
         level: 1,
         blueprint: blueprint,

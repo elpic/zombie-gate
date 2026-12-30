@@ -232,7 +232,7 @@ pub fn compact_projectiles(mut st: zombie_gate.core.GameState) {
     if alive_count * 2 > count {
         return
     }
-    let kept: Vec<zombie_gate.towers.Projectile> = Vec.new()
+    let kept: Vec<zombie_gate.projectiles.Projectile> = Vec.new()
     i = 0
     while i < count {
         let projectile = st.projectiles[i]

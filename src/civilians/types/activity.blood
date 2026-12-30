@@ -10,7 +10,7 @@ pub enum Activity {
     Fighting,
 }
 
-pub fn Activity.code(this: Activity) -> i32 {
+pub fn Activity.code(this: zombie_gate.civilians.Activity) -> i32 {
     match this {
         .AtEase => 0,
         .Panicking => 1,

@@ -6,40 +6,40 @@ namespace zombie_gate.enemies;
 @derive(Copy)
 pub struct Enemy {
     pub life: zombie_gate.core.Life,
-    pub kind: EnemyKind,
+    pub kind: zombie_gate.enemies.EnemyKind,
     pub id: u32,
     pub health: zombie_gate.core.Health,
-    pub movement: Movement,
+    pub movement: zombie_gate.enemies.Movement,
     pub position: zombie_gate.core.Position,
     pub facing: zombie_gate.core.Heading,
-    pub mission: EnemyMission,
-    pub attack: EnemyAttack,
-    pub status: EnemyStatus,
-    pub reward: Bounty,
-    pub armor: Armor,
+    pub mission: zombie_gate.enemies.EnemyMission,
+    pub attack: zombie_gate.enemies.EnemyAttack,
+    pub status: zombie_gate.enemies.EnemyStatus,
+    pub reward: zombie_gate.enemies.Bounty,
+    pub armor: zombie_gate.enemies.Armor,
     pub splits_on_death: bool,
-    pub gait: Gait,
+    pub gait: zombie_gate.enemies.Gait,
     pub variant: i32,
 }
 
-pub fn Enemy.is_alive(this: Enemy) -> bool {
+pub fn Enemy.is_alive(this: zombie_gate.enemies.Enemy) -> bool {
     this.life == zombie_gate.core.Life.Alive && !this.health.is_depleted()
 }
 
-pub fn Enemy.is_hunting(this: Enemy) -> bool {
+pub fn Enemy.is_hunting(this: zombie_gate.enemies.Enemy) -> bool {
     this.mission.is_hunting()
 }
 
-pub fn Enemy.is_attacking(this: Enemy) -> bool {
+pub fn Enemy.is_attacking(this: zombie_gate.enemies.Enemy) -> bool {
     this.mission.is_attacking()
 }
 
-pub fn Enemy.is_inside_walls(this: Enemy) -> bool {
+pub fn Enemy.is_inside_walls(this: zombie_gate.enemies.Enemy) -> bool {
     this.mission.is_inside_walls()
 }
 
 /// Applies armor and reduces health; returns the damage actually dealt.
-pub fn Enemy.apply_hit(mut this: Enemy, raw_damage: f64) -> f64 {
+pub fn Enemy.apply_hit(mut this: zombie_gate.enemies.Enemy, raw_damage: f64) -> f64 {
     if !this.is_alive() {
         return 0.0
     }
@@ -53,7 +53,7 @@ pub fn Enemy.apply_hit(mut this: Enemy, raw_damage: f64) -> f64 {
     effective
 }
 
-pub fn Enemy.apply_slow(mut this: Enemy, duration: f64, factor: f64) {
+pub fn Enemy.apply_slow(mut this: zombie_gate.enemies.Enemy, duration: f64, factor: f64) {
     if !this.is_alive() {
         return
     }
@@ -75,7 +75,7 @@ fn wall_point(angle: f64) -> zombie_gate.core.Position {
 
 /// One simulation step for this zombie: status timers, its current mission (clawing the wall/keep,
 /// breaching, hunting prey or marching on the castle), aiming, steering around obstacles and moving.
-pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_index: u64, delta: f64) -> Enemy {
+pub fn Enemy.tick(mut this: zombie_gate.enemies.Enemy, mut st: zombie_gate.core.GameState, enemy_index: u64, delta: f64) -> zombie_gate.enemies.Enemy {
     if !this.is_alive() {
         return this
     }
@@ -346,13 +346,13 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
 }
 
 impl zombie_gate.core.Autonomous for Enemy {
-    fn advance(mut this: Enemy, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Enemy {
+    fn advance(mut this: zombie_gate.enemies.Enemy, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> zombie_gate.enemies.Enemy {
         this.tick(mut st, index, delta)
     }
 }
 
-fn find_sleeper_prey(st: zombie_gate.core.GameState) -> PreySpot {
-    let spot = PreySpot { is_present: false, x: 0.0, y: 0.0 }
+fn find_sleeper_prey(st: zombie_gate.core.GameState) -> zombie_gate.enemies.PreySpot {
+    let spot = zombie_gate.enemies.PreySpot { is_present: false, x: 0.0, y: 0.0 }
     let i = 0u64
     while i < st.civilians.len() {
         let citizen = st.civilians[i]
@@ -367,8 +367,8 @@ fn find_sleeper_prey(st: zombie_gate.core.GameState) -> PreySpot {
     spot
 }
 
-fn find_awake_prey(position: zombie_gate.core.Position, st: zombie_gate.core.GameState) -> PreySpot {
-    let spot = PreySpot { is_present: false, x: 0.0, y: 0.0 }
+fn find_awake_prey(position: zombie_gate.core.Position, st: zombie_gate.core.GameState) -> zombie_gate.enemies.PreySpot {
+    let spot = zombie_gate.enemies.PreySpot { is_present: false, x: 0.0, y: 0.0 }
     let best_distance = zombie_gate.civilians.AGGRO_RADIUS * zombie_gate.civilians.AGGRO_RADIUS
     let i = 0u64
     while i < st.civilians.len() {
@@ -391,12 +391,12 @@ fn find_awake_prey(position: zombie_gate.core.Position, st: zombie_gate.core.Gam
 
 /// Builds a zombie from its kind blueprint, rolling gait and variant; the caller supplies the
 /// already-scaled health multiplier (wave scaling is a game-dynamics rule).
-pub fn Enemy.spawn(mut st: zombie_gate.core.GameState, kind: EnemyKind, x: f64, y: f64, health_multiplier: f64, speed_multiplier: f64) -> Enemy {
+pub fn Enemy.spawn(mut st: zombie_gate.core.GameState, kind: zombie_gate.enemies.EnemyKind, x: f64, y: f64, health_multiplier: f64, speed_multiplier: f64) -> zombie_gate.enemies.Enemy {
     let blueprint = kind.blueprint()
-    let gait = if kind == EnemyKind.Gatebreaker { Gait.Normal } else { Gait.roll(st.rng.unit()) }
-    let variant = if kind == EnemyKind.Shambler {
+    let gait = if kind == zombie_gate.enemies.EnemyKind.Gatebreaker { zombie_gate.enemies.Gait.Normal } else { zombie_gate.enemies.Gait.roll(st.rng.unit()) }
+    let variant = if kind == zombie_gate.enemies.EnemyKind.Shambler {
         if st.rng.unit() < 0.62 { 0 } else { 1 }
-    } else if kind == EnemyKind.Turned {
+    } else if kind == zombie_gate.enemies.EnemyKind.Turned {
         st.rng.below(4u64).to_i32()
     } else {
         0
@@ -408,27 +408,27 @@ pub fn Enemy.spawn(mut st: zombie_gate.core.GameState, kind: EnemyKind, x: f64, 
     let distance_scale = zombie_gate.core.clamp_f64(distance / zombie_gate.core.REFERENCE_DISTANCE, 0.55, 1.75)
     let id = st.next_enemy_id
     st.next_enemy_id += 1
-    Enemy {
+    zombie_gate.enemies.Enemy {
         life: zombie_gate.core.Life.Alive,
         kind: kind,
         id: id,
         health: zombie_gate.core.Health.full(maximum_health),
-        movement: Movement {
+        movement: zombie_gate.enemies.Movement {
             speed: blueprint.movement_speed * speed_multiplier * distance_scale * gait.speed_multiplier(),
             distance_walked: 0.0,
         },
         position: position,
         facing: zombie_gate.core.Heading.towards(position, castle_position),
         mission: .MarchOnCastle,
-        attack: EnemyAttack {
+        attack: zombie_gate.enemies.EnemyAttack {
             keep_damage: blueprint.keep_damage,
             wall_damage: blueprint.wall_damage,
             infectivity: blueprint.infectivity,
             cooldown: zombie_gate.core.Timer.finished(),
         },
-        status: EnemyStatus.fresh(),
-        reward: Bounty { gold: blueprint.reward_gold },
-        armor: Armor { reduction: blueprint.armor },
+        status: zombie_gate.enemies.EnemyStatus.fresh(),
+        reward: zombie_gate.enemies.Bounty { gold: blueprint.reward_gold },
+        armor: zombie_gate.enemies.Armor { reduction: blueprint.armor },
         splits_on_death: true,
         gait: gait,
         variant: variant,

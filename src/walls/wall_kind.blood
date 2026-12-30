@@ -7,14 +7,14 @@ pub enum WallKind {
     StoneWall,
 }
 
-pub fn WallKind.code(this: WallKind) -> i32 {
+pub fn WallKind.code(this: zombie_gate.walls.WallKind) -> i32 {
     match this {
         .TimberGate => 0,
         .StoneWall => 1,
     }
 }
 
-pub fn WallKind.maximum_health(this: WallKind) -> f64 {
+pub fn WallKind.maximum_health(this: zombie_gate.walls.WallKind) -> f64 {
     match this {
         .TimberGate => GATE_HEALTH,
         .StoneWall => STONE_HEALTH,
