@@ -37,22 +37,6 @@ pub const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
 pub const CRYPT_CLEARANCE: f64 = 44.0
 pub const CRYPT_AVOIDANCE_RADIUS: f64 = 62.0
 
-// ── Domain value types ────────────────────────────────────────────────────────────────────────
-
-/// Whether an entity is still in play or destroyed.
-@derive(Copy, Eq)
-pub enum Life {
-    Alive,
-    Dead,
-}
-
-/// Current and maximum health of a combatant or destructible structure.
-@derive(Copy)
-pub struct Health {
-    pub current: f64,
-    pub maximum: f64,
-}
-
 pub fn Health.full(maximum: f64) -> Health {
     Health { current: maximum, maximum: maximum }
 }
@@ -72,14 +56,6 @@ pub fn Health.is_depleted(this: Health) -> bool {
 
 pub fn Health.fraction(this: Health) -> f64 {
     if this.maximum <= 0.0 { 0.0 } else { clamp_f64(this.current / this.maximum, 0.0, 1.0) }
-}
-
-
-/// A point in the valley's simulation coordinates.
-@derive(Copy)
-pub struct Position {
-    pub x: f64,
-    pub y: f64,
 }
 
 pub fn Position.at(x: f64, y: f64) -> Position {
@@ -102,12 +78,6 @@ pub fn Position.within_distance(this: Position, other: Position, radius: f64) ->
     this.squared_distance_to(other) <= radius * radius
 }
 
-/// A direction the entity is facing, in radians.
-@derive(Copy)
-pub struct Heading {
-    pub radians: f64,
-}
-
 pub fn Heading.from_vector(dx: f64, dy: f64) -> Heading {
     Heading { radians: std.f64.atan2(dy, dx) }
 }
@@ -118,13 +88,6 @@ pub fn Heading.towards(from: Position, to: Position) -> Heading {
 
 pub fn Heading.opposite(this: Heading) -> Heading {
     Heading { radians: this.radians + 3.141592653589793 }
-}
-
-/// A countdown measured in seconds, remembering how long it was set for.
-@derive(Copy)
-pub struct Timer {
-    pub remaining: f64,
-    pub duration: f64,
 }
 
 pub fn Timer.finished() -> Timer {
@@ -152,15 +115,6 @@ pub fn Timer.elapsed_fraction(this: Timer) -> f64 {
     if this.duration <= 0.0 { 1.0 } else { 1.0 - this.remaining / this.duration }
 }
 
-/// Game flow: preparing between waves, a wave in progress, victory or defeat.
-@derive(Copy, Eq)
-pub enum GamePhase {
-    Preparing,
-    WaveInProgress,
-    Victory,
-    Defeat,
-}
-
 pub fn GamePhase.code(this: GamePhase) -> i32 {
     match this {
         .Preparing => 0,
@@ -168,34 +122,6 @@ pub fn GamePhase.code(this: GamePhase) -> i32 {
         .Victory => 2,
         .Defeat => 3,
     }
-}
-
-/// Events drained by the renderer every frame (codes stay stable for the web adapter).
-@derive(Copy, Eq)
-pub enum EventKind {
-    TowerFired,
-    EnemyHit,
-    EnemyDied,
-    BombardExploded,
-    KeepStruck,
-    WaveStarted,
-    WaveCleared,
-    TowerBuilt,
-    TowerUpgraded,
-    TowerSold,
-    LightningStruck,
-    BloaterSplit,
-    Victory,
-    Defeat,
-    FrostBurst,
-    BossEntered,
-    VillagerInfected,
-    VillagerTurned,
-    VillagerPanicked,
-    VillagerSwung,
-    WallBreached,
-    WallDamaged,
-    VillagerCulled,
 }
 
 pub fn EventKind.code(this: EventKind) -> i32 {
@@ -226,87 +152,9 @@ pub fn EventKind.code(this: EventKind) -> i32 {
     }
 }
 
-/// Renderer-facing event record. `subject`, `value` and `detail` carry kind-specific data.
-@derive(Copy)
-pub struct Event {
-    pub kind: EventKind,
-    pub subject: i32,
-    pub value: i32,
-    pub detail: i32,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub w: f64,
-}
-
-/// Domain facts published by entities/systems and handled by the game dynamics.
-/// Storing these (plus the seed / input log) lets the same story be replayed later.
-@derive(Copy)
-pub enum DomainEvent {
-    EnemyDefeated { kind_code: i32, position: Position, reward_gold: i32, splits: bool },
-    WallDamaged { wall_segment: i32, wall_kind: i32, damage_tenths: i32, position: Position },
-    WallBreached { wall_segment: i32, wall_kind: i32, position: Position },
-    KeepStruck { enemy_kind: i32, damage: i32, position: Position },
-    VillagerInfected { variant: i32, position: Position, infectivity: f64 },
-    VillagerTurned { variant: i32, position: Position },
-    WaveCleared { wave: i32 },
-}
-
-/// Player intents recorded with the tick they happened on (inputs, not derived state).
-@derive(Copy)
-pub enum PlayerCommand {
-    BuildTower { pad: i32, kind: i32 },
-    UpgradeTower { pad: i32 },
-    SellTower { pad: i32 },
-    StartWave,
-}
-
-@derive(Copy)
-pub struct LoggedCommand {
-    pub tick: u64,
-    pub command: PlayerCommand,
-}
-
 pub const REPLAY_MAGIC: u32 = 0x3152475Au32 // "ZGR1"
 pub const REPLAY_VERSION: u32 = 1u32
 pub const FIXED_STEP_SECONDS: f64 = 0.016667
-
-/// Whole simulation state owned behind the opaque game handle.
-pub struct GameState {
-    pub rng: std.rand.Rng,
-    pub seed: u64,
-    pub elapsed_ms: u32,
-    pub accumulated_us: u64,
-    pub phase: GamePhase,
-    pub wave: i32,
-    pub gold: i32,
-    pub keep_health: Health,
-    pub kills: u32,
-    pub score: u32,
-    pub sequence_number: u32,
-    pub towers: Vec<zombie_gate.towers.Tower>,
-    pub enemies: Vec<zombie_gate.enemies.Enemy>,
-    pub civilians: Vec<zombie_gate.civilians.Civilian>,
-    pub wall_segments: Vec<zombie_gate.walls.WallSegment>,
-    pub projectiles: Vec<zombie_gate.towers.Projectile>,
-    pub events: Vec<Event>,
-    pub spawn_queue: Vec<zombie_gate.enemies.EnemyKind>,
-    pub spawn_delays: Vec<f64>,
-    pub spawn_index: u64,
-    pub spawn_timer: Timer,
-    pub next_enemy_id: u32,
-    pub next_civilian_id: u32,
-    pub next_projectile_id: u32,
-    pub boss_spawned: bool,
-    pub tick_count: u64,
-    pub pending_events: Vec<DomainEvent>,
-    pub command_log: Vec<LoggedCommand>,
-}
-
-/// Publishes a domain fact for this tick's dispatcher.
-pub fn publish(mut st: GameState, event: DomainEvent) {
-    st.pending_events.push(event)
-}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────────────────────
 
@@ -346,9 +194,4 @@ pub fn emit(mut st: GameState, kind: EventKind, subject: i32, value: i32, detail
     if st.events.len() < MAX_EVENTS {
         st.events.push(Event { kind: kind, subject: subject, value: value, detail: detail, x: x, y: y, z: z, w: w })
     }
-}
-
-/// Anything that can advance itself one simulation step, whatever kind of actor it is.
-pub trait Autonomous {
-    fn advance(mut this: Self, mut world: GameState, index: u64, delta: f64) -> Self
 }

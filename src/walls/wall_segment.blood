@@ -1,4 +1,4 @@
-/// Destructible perimeter: timber gates and stone-block wall stretches.
+/// Wall constants, the WallSegment entity and wall ring geometry.
 namespace zombie_gate.walls;
 
 // ── Wall constants ───────────────────────────────────────────────────────────────────────────
@@ -10,28 +10,6 @@ pub const GATE_HEALTH: f64 = 180.0
 pub const STONE_HEALTH: f64 = 280.0
 pub const ATTACK_INTERVAL: f64 = 1.15
 pub const KEEP_ATTACK_INTERVAL: f64 =2.6
-
-// ── Wall segment ────────────────────────────────────────────────────────────────────────────
-
-@derive(Copy, Eq)
-pub enum WallKind {
-    TimberGate,
-    StoneWall,
-}
-
-pub fn WallKind.code(this: WallKind) -> i32 {
-    match this {
-        .TimberGate => 0,
-        .StoneWall => 1,
-    }
-}
-
-pub fn WallKind.maximum_health(this: WallKind) -> f64 {
-    match this {
-        .TimberGate => GATE_HEALTH,
-        .StoneWall => STONE_HEALTH,
-    }
-}
 
 /// One of the sixteen perimeter stretches (even indices are timber gates, odd are stone walls).
 @derive(Copy)

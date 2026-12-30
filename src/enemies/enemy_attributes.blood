@@ -1,0 +1,50 @@
+/// Zombie attributes: movement, attack, armour, bounty and active status.
+namespace zombie_gate.enemies;
+
+/// Pacing and how far the walk cycle has travelled.
+@derive(Copy)
+pub struct Movement {
+    pub speed: f64,
+    pub distance_walked: f64,
+}
+
+/// Damage this zombie deals to the keep, to walls, and how virulent its bite is.
+@derive(Copy)
+pub struct EnemyAttack {
+    pub keep_damage: i32,
+    pub wall_damage: f64,
+    pub infectivity: f64,
+    pub cooldown: zombie_gate.core.Timer,
+}
+
+/// Armour reduces incoming damage by a fraction (0.0 = none).
+@derive(Copy)
+pub struct Armor {
+    pub reduction: f64,
+}
+
+/// Reward granted when this zombie is killed.
+@derive(Copy)
+pub struct Bounty {
+    pub gold: i32,
+}
+
+/// Active crowd-control and hit feedback timers on a zombie.
+@derive(Copy)
+pub struct EnemyStatus {
+    pub stun_timer: zombie_gate.core.Timer,
+    pub feeding_timer: zombie_gate.core.Timer,
+    pub slow_factor: f64,
+    pub slow_timer: zombie_gate.core.Timer,
+    pub flash_timer: zombie_gate.core.Timer,
+}
+
+pub fn EnemyStatus.fresh() -> EnemyStatus {
+    EnemyStatus {
+        stun_timer: zombie_gate.core.Timer.finished(),
+        feeding_timer: zombie_gate.core.Timer.finished(),
+        slow_factor: 1.0,
+        slow_timer: zombie_gate.core.Timer.finished(),
+        flash_timer: zombie_gate.core.Timer.finished(),
+    }
+}

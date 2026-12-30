@@ -1,4 +1,4 @@
-/// Camp villagers, castle guards, weapons, panic, huddling, infection and miedoso fear.
+/// The Civilian entity: attributes, perception, culling, guard/camp behaviour and construction.
 namespace zombie_gate.civilians;
 
 // ── Person constants ─────────────────────────────────────────────────────────────────────────
@@ -40,158 +40,6 @@ pub const WILL_CULL_INFECTED_CHANCE: f64 = 0.55
 pub const CULL_NOTICE_RADIUS: f64 = 90.0
 pub const CULL_UNARMED_REACH: f64 = 18.0
 pub const CULL_UNARMED_COOLDOWN_SECONDS: f64 = 1.5
-
-// ── Person types ─────────────────────────────────────────────────────────────────────────────
-
-@derive(Copy, Eq)
-pub enum CivilianRole {
-    Camper,
-    Lookout,
-    Sleeper,
-    CastleGuard,
-}
-
-pub fn CivilianRole.code(this: CivilianRole) -> i32 {
-    match this {
-        .Camper => 0,
-        .Lookout => 1,
-        .Sleeper => 2,
-        .CastleGuard => 3,
-    }
-}
-
-@derive(Copy, Eq)
-pub enum Pose {
-    Standing,
-    Sitting,
-    Lying,
-}
-
-pub fn Pose.code(this: Pose) -> i32 {
-    match this {
-        .Standing => 0,
-        .Sitting => 1,
-        .Lying => 2,
-    }
-}
-
-@derive(Copy, Eq)
-pub enum Weapon {
-    None,
-    Club,
-    Staff,
-    Spear,
-}
-
-pub fn Weapon.code(this: Weapon) -> i32 {
-    match this {
-        .None => 0,
-        .Club => 1,
-        .Staff => 2,
-        .Spear => 3,
-    }
-}
-
-pub fn Weapon.reach(this: Weapon) -> f64 {
-    match this {
-        .Spear => 34.0,
-        .Staff => 30.0,
-        .Club => 25.0,
-        .None => 0.0,
-    }
-}
-
-pub fn Weapon.damage(this: Weapon) -> f64 {
-    match this {
-        .Spear => 22.0,
-        .Staff => 16.0,
-        .Club => 12.0,
-        .None => 0.0,
-    }
-}
-
-pub fn Weapon.cooldown(this: Weapon) -> f64 {
-    match this {
-        .Spear => 1.35,
-        .Staff => 1.2,
-        .Club => 1.0,
-        .None => 1.0,
-    }
-}
-
-/// What a villager or guard is doing right now while healthy.
-@derive(Copy, Eq)
-pub enum Activity {
-    AtEase,
-    Panicking,
-    Huddled,
-    Returning,
-    Fighting,
-}
-
-pub fn Activity.code(this: Activity) -> i32 {
-    match this {
-        .AtEase => 0,
-        .Panicking => 1,
-        .Huddled => 3,
-        .Returning => 4,
-        .Fighting => 5,
-    }
-}
-
-/// Bite infection with severity-driven timers, created from the biter's infectivity and a luck roll.
-@derive(Copy)
-pub struct Infection {
-    pub severity: f64,
-    pub turn_timer: zombie_gate.core.Timer,
-    pub reanimation_timer: zombie_gate.core.Timer,
-}
-
-pub fn Infection.from_bite(infectivity: f64, luck_roll: f64) -> Infection {
-    let roll = 0.85 + luck_roll * 0.3
-    let severity = zombie_gate.core.clamp_f64(infectivity * roll, 0.5, 3.0)
-    Infection {
-        severity: severity,
-        turn_timer: zombie_gate.core.Timer.starting(INFECTION_TURN_SECONDS / severity),
-        reanimation_timer: zombie_gate.core.Timer.starting(REANIMATION_SECONDS / severity),
-    }
-}
-
-/// Health/condition of a person: healthy, infected (dies when the turn timer ends), a dead body
-/// waiting to rise (reanimation timer), or already turned into a walker.
-@derive(Copy)
-pub enum Condition {
-    Healthy,
-    Infected { infection: Infection },
-    Dead { infection: Infection },
-    Turned,
-    Executed,
-}
-
-/// Nearest zombie threat seen by a person.
-@derive(Copy)
-pub struct Threat {
-    pub is_present: bool,
-    pub distance_squared: f64,
-    pub position: zombie_gate.core.Position,
-}
-
-pub fn Threat.none() -> Threat {
-    Threat { is_present: false, distance_squared: 1.0e18, position: zombie_gate.core.Position.at(0.0, 0.0) }
-}
-
-pub fn Threat.is_within(this: Threat, radius: f64) -> bool {
-    this.is_present && this.distance_squared <= radius * radius
-}
-
-// ── Person entity ────────────────────────────────────────────────────────────────────────────
-
-/// Personal temperament: how easily they scare and whether they will put down a neighbour who looks infected.
-@derive(Copy)
-pub struct PersonTraits {
-    pub is_miedoso: bool,
-    pub will_cull_infected: bool,
-}
 
 @derive(Copy)
 pub struct Civilian {
@@ -703,18 +551,6 @@ fn armed_camper_update(mut this: Civilian, mut st: zombie_gate.core.GameState, t
         this.facing.radians = this.idle_angle()
     }
     this
-}
-
-/// A nearby person who looks infected or is a corpse that might rise.
-@derive(Copy)
-pub struct CullTarget {
-    pub is_present: bool,
-    pub target_id: u32,
-    pub position: zombie_gate.core.Position,
-}
-
-pub fn CullTarget.none() -> CullTarget {
-    CullTarget { is_present: false, target_id: 0u32, position: zombie_gate.core.Position.at(0.0, 0.0) }
 }
 
 fn find_cull_target(st: zombie_gate.core.GameState, observer: Civilian) -> CullTarget {

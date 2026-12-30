@@ -134,22 +134,32 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/core/kernel.blood          namespace zombie_gate.core: constants, Health/Timer/Life, GamePhase, EventKind/Event, GameState, helpers
-src/walls/walls.blood         namespace zombie_gate.walls: WallKind, WallSegment.build/take_damage/damage_stage, wall geometry
-src/enemies/enemies.blood     namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy attributes (Position, Heading, Movement, EnemyMission, EnemyAttack, EnemyStatus, Armor, Bounty) + spawn/tick/apply_hit
-src/towers/towers.blood       namespace zombie_gate.towers: TowerKind/Tower/Projectile entities, stats, tower & projectile tick
-src/civilians/civilians.blood namespace zombie_gate.civilians: Civilian entity (Condition/Infection, goals, threat perception, fight/flee methods)
-src/dynamics/state.blood      namespace zombie_gate.dynamics: GameState reset/construction, command recording
-src/dynamics/population.blood namespace zombie_gate.dynamics: spawn layout tables, civilian/guard spawning, refill, roster updates, zombie spawning
-src/dynamics/combat.blood     namespace zombie_gate.dynamics: enemy lookup, damage/slow, area frost & feeding
-src/dynamics/events.blood     namespace zombie_gate.dynamics: domain-event dispatcher (kills/rewards, splits, infections, turns, keep hits, wave clear)
-src/dynamics/waves.blood      namespace zombie_gate.dynamics: wave composition, shuffle, start wave
-src/dynamics/commands.blood   namespace zombie_gate.dynamics: build / upgrade / sell tower commands
-src/dynamics/replay.blood     namespace zombie_gate.dynamics: rebuilds a run from its seed + logged player commands
-src/dynamics/tick.blood       namespace zombie_gate.dynamics: orchestrating tick, event dispatch & fixed-step accumulator
-src/snapshot/snapshot.blood   namespace zombie_gate.snapshot: little-endian binary snapshot encoder
-src/snapshot/replay.blood     namespace zombie_gate.snapshot: binary replay encoder (seed + ticked command log)
-src/api/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …, save_progress, load_progress) and native main
+src/core/kernel.blood          namespace zombie_gate.core: layout constants, helpers, emit
+src/core/values.blood          namespace zombie_gate.core: Position, Heading, Life, Health, Timer
+src/core/events.blood          namespace zombie_gate.core: GamePhase, EventKind, Event, DomainEvent, PlayerCommand, LoggedCommand
+src/core/game_state.blood      namespace zombie_gate.core: GameState, publish, Autonomous trait
+src/walls/wall_kind.blood      namespace zombie_gate.walls: WallKind
+src/walls/wall_segment.blood   namespace zombie_gate.walls: WallSegment entity, constants, wall ring geometry
+src/enemies/enemy_kind.blood   namespace zombie_gate.enemies: EnemyKind, Gait, EnemyBlueprint
+src/enemies/enemy_mission.blood namespace zombie_gate.enemies: EnemyMission
+src/enemies/enemy_attributes.blood namespace zombie_gate.enemies: Movement, EnemyAttack, Armor, Bounty, EnemyStatus
+src/enemies/enemy.blood        namespace zombie_gate.enemies: Enemy entity (spawn, tick, apply_hit/slow, Autonomous)
+src/towers/tower_models.blood  namespace zombie_gate.towers: TowerKind, TowerStats, TowerBlueprint, TowerModel + Watchtower/Bombard/FrostSpire/StormCoil models
+src/towers/tower.blood         namespace zombie_gate.towers: Tower entity, targeting, shots, Autonomous
+src/towers/projectile.blood    namespace zombie_gate.towers: Projectile entity with typed ProjectileId/Path/Motion/Impact/SlowEffect attributes
+src/civilians/civilian_types.blood namespace zombie_gate.civilians: Role, Pose, Weapon, Activity, Infection, Condition, Threat, PersonTraits, CullTarget
+src/civilians/civilian.blood   namespace zombie_gate.civilians: Civilian entity, perception, culling, guard/camp behaviour, Autonomous
+src/dynamics/state.blood       namespace zombie_gate.dynamics: GameState reset/construction, command recording
+src/dynamics/population.blood  namespace zombie_gate.dynamics: layout tables, spawning, refill, roster updates
+src/dynamics/combat.blood      namespace zombie_gate.dynamics: enemy lookup, damage/slow, area frost & feeding
+src/dynamics/events.blood      namespace zombie_gate.dynamics: domain-event dispatcher
+src/dynamics/waves.blood       namespace zombie_gate.dynamics: wave composition, shuffle, start wave
+src/dynamics/commands.blood    namespace zombie_gate.dynamics: build / upgrade / sell tower commands
+src/dynamics/replay.blood      namespace zombie_gate.dynamics: replay from seed + logged commands
+src/dynamics/tick.blood        namespace zombie_gate.dynamics: orchestrating tick, event dispatch & fixed-step accumulator
+src/snapshot/snapshot.blood    namespace zombie_gate.snapshot: little-endian binary snapshot encoder
+src/snapshot/replay.blood      namespace zombie_gate.snapshot: binary replay encoder (seed + ticked command log)
+src/api/api.blood              namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …, save_progress, load_progress) and native main
 src/tests/*_tests.blood       native tests in zombie_gate.tests.* namespaces
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
@@ -187,6 +197,9 @@ horizon and change every restart.
 
 ### Autonomous actors & tower models
 
+- `Projectile` is composed of typed attributes: `ProjectileId`, `PadReference`, `TargetEnemy`,
+  `ProjectilePath { origin, destination, current, height, arc_height }`,
+  `ProjectileMotion { speed, flight }`, `ProjectileImpact { damage, splash_radius, slowdown: SlowEffect }`.
 - `zombie_gate.core.Autonomous` trait: `Enemy`, `Civilian`, `Tower` and `Projectile` each implement
   `advance(mut this, world, index, delta)`; the tick loops just call
   `Autonomous.advance(...)` for whatever actors are in the list.

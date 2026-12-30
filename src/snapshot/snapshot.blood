@@ -137,16 +137,16 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
     while projectile_index < st.projectiles.len() {
         let projectile = st.projectiles[projectile_index]
         if projectile.is_flying() {
-            put_u32(mut out, offset, projectile.id); offset += 4u64
+            put_u32(mut out, offset, projectile.id.value); offset += 4u64
             put_u32(mut out, offset, projectile.kind.code().to_u32()); offset += 4u64
-            put_u32(mut out, offset, projectile.source_pad_index.to_u32()); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.position.x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.position.y)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.height, 32.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.destination.x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.destination.y)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.flight.elapsed_fraction(), 1000.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.splash_radius, 32.0)); offset += 4u64
+            put_u32(mut out, offset, projectile.source_pad.index.to_u32()); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.current.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.current.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.path.height, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.destination.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.destination.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.motion.flight.elapsed_fraction(), 1000.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.impact.splash_radius, 32.0)); offset += 4u64
             put_u32(mut out, offset, if projectile.kind == zombie_gate.towers.ProjectileKind.FrostShard { 1u32 } else { 0u32 }); offset += 4u64
             put_u32(mut out, offset, 0u32); offset += 4u64
         }

@@ -1,0 +1,80 @@
+/// Shared kernel event and command records.
+namespace zombie_gate.core;
+
+/// Game flow: preparing between waves, a wave in progress, victory or defeat.
+@derive(Copy, Eq)
+pub enum GamePhase {
+    Preparing,
+    WaveInProgress,
+    Victory,
+    Defeat,
+}
+
+/// Events drained by the renderer every frame (codes stay stable for the web adapter).
+@derive(Copy, Eq)
+pub enum EventKind {
+    TowerFired,
+    EnemyHit,
+    EnemyDied,
+    BombardExploded,
+    KeepStruck,
+    WaveStarted,
+    WaveCleared,
+    TowerBuilt,
+    TowerUpgraded,
+    TowerSold,
+    LightningStruck,
+    BloaterSplit,
+    Victory,
+    Defeat,
+    FrostBurst,
+    BossEntered,
+    VillagerInfected,
+    VillagerTurned,
+    VillagerPanicked,
+    VillagerSwung,
+    WallBreached,
+    WallDamaged,
+    VillagerCulled,
+}
+
+/// Renderer-facing event record. `subject`, `value` and `detail` carry kind-specific data.
+@derive(Copy)
+pub struct Event {
+    pub kind: EventKind,
+    pub subject: i32,
+    pub value: i32,
+    pub detail: i32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}
+
+/// Domain facts published by entities/systems and handled by the game dynamics.
+/// Storing these (plus the seed / input log) lets the same story be replayed later.
+@derive(Copy)
+pub enum DomainEvent {
+    EnemyDefeated { kind_code: i32, position: Position, reward_gold: i32, splits: bool },
+    WallDamaged { wall_segment: i32, wall_kind: i32, damage_tenths: i32, position: Position },
+    WallBreached { wall_segment: i32, wall_kind: i32, position: Position },
+    KeepStruck { enemy_kind: i32, damage: i32, position: Position },
+    VillagerInfected { variant: i32, position: Position, infectivity: f64 },
+    VillagerTurned { variant: i32, position: Position },
+    WaveCleared { wave: i32 },
+}
+
+/// Player intents recorded with the tick they happened on (inputs, not derived state).
+@derive(Copy)
+pub enum PlayerCommand {
+    BuildTower { pad: i32, kind: i32 },
+    UpgradeTower { pad: i32 },
+    SellTower { pad: i32 },
+    StartWave,
+}
+
+@derive(Copy)
+pub struct LoggedCommand {
+    pub tick: u64,
+    pub command: PlayerCommand,
+}
