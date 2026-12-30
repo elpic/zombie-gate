@@ -142,6 +142,14 @@ export const ENEMIES = [
 // Campfire where all twelve villagers gather (sim px; mirrors CIV_FIRE_X/CIV_FIRE_Y in the Blood core).
 export const CIVILIAN_CAMP = { x: 236, y: 556 };
 
+// Enterable caves cut into the mountain ring (world units; people are ~6 units tall).
+// rot = yaw of the opening's outward normal in the XZ plane (0 = faces +Z / south).
+export const CAVES = [
+  { name: 'Camp Hollow', x: -146, z: 54, rot: 1.15, width: 18, height: 14, depth: 22 },
+  { name: 'North Cavern', x: -52, z: -91, rot: 0.03, width: 22, height: 16, depth: 11 },
+  { name: 'Old Adit', x: 64, z: -92, rot: -0.10, width: 20, height: 15, depth: 10 },
+];
+
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).
 export const CASTLE_TOWERS = Array.from({ length: 8 }, (_, k) => {
   const a = (22.5 + k * 45) * Math.PI / 180;

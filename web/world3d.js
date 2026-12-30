@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP } from './config.js';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES } from './config.js?v=2';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
 export const wx = (x) => (x - CASTLE.x) * S;
@@ -192,13 +192,15 @@ function mergeStaticGroup(root) {
   });
   const out = new THREE.Group();
   for (const b of buckets.values()) {
-    let pos = [], nrm = [], uv = [];
+    let pos = [], nrm = [], uv = [], col = [], hasColor = false;
     for (const g of b.items) {
-      const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, c = g.attributes.color;
+      if (c) hasColor = true;
       for (let i = 0; i < p.count; i++) {
         pos.push(p.getX(i), p.getY(i), p.getZ(i));
         if (n) nrm.push(n.getX(i), n.getY(i), n.getZ(i)); else nrm.push(0, 1, 0);
         if (u) uv.push(u.getX(i), u.getY(i)); else uv.push(0, 0);
+        if (c) col.push(c.getX(i), c.getY(i), c.getZ(i)); else col.push(1, 1, 1);
       }
       g.dispose();
     }
@@ -206,6 +208,7 @@ function mergeStaticGroup(root) {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if (hasColor) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, b.material);
     m.castShadow = b.cast;
@@ -779,57 +782,346 @@ export function buildTerrain(mats) {
   return { group: root, fires };
 }
 
-// ── Procedural randomized mountain ridges framing the valley ─────────────────────────────────
+// ── Procedural mountain ranges, rock ridges & enterable caves ────────────────────────────────
+function hash2(x, y, seed) {
+  const h = Math.sin(x * 127.1 + y * 311.7 + seed * 17.13) * 43758.5453123;
+  return h - Math.floor(h);
+}
+function valueNoise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed);
+  const c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm2(x, y, seed) {
+  let v = 0, amp = 0.5;
+  for (let i = 0; i < 4; i++) {
+    v += amp * valueNoise2(x, y, seed + i * 1.73);
+    x *= 2.03; y *= 1.97; amp *= 0.5;
+  }
+  return v;
+}
+function smoothRange(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+function ridgedNoise(x, y, seed) {
+  let v = 0, amp = 0.55, freq = 1.0;
+  for (let i = 0; i < 4; i++) {
+    const n = valueNoise2(x * freq, y * freq, seed + i * 5.17);
+    const r = 1 - Math.abs(2 * n - 1);
+    v += amp * r * r;
+    freq *= 2.07; amp *= 0.48;
+  }
+  return v;
+}
+
+function makeRidgeGeometry(rng, opts) {
+  const { width, depth, height, seed } = opts;
+  const segX = Math.max(26, Math.round(width / 3.2));
+  const segZ = Math.max(18, Math.round(depth / 3.2));
+  const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  const colors = new Float32Array(pos.count * 3);
+  const peaks = [];
+  const nPeaks = 2 + Math.floor(rng() * 3);
+  for (let i = 0; i < nPeaks; i++) {
+    const t = nPeaks === 1 ? 0.5 : i / (nPeaks - 1);
+    peaks.push({
+      x: (t - 0.5) * width * 0.60 + (rng() - 0.5) * width * 0.10,
+      z: (rng() - 0.5) * depth * 0.18,
+      h: height * (0.58 + rng() * 0.28) * (i === 0 ? 1.04 : 0.86 + rng() * 0.18),
+      rx: width * (0.25 + rng() * 0.10),
+      rz: depth * (0.40 + rng() * 0.12),
+    });
+  }
+  const colBase = new THREE.Color(0x262421);
+  const colMid = new THREE.Color(0x464139);
+  const colLight = new THREE.Color(0x7a7164);
+  const colSnow = new THREE.Color(0xa6adb6);
+  const colMoss = new THREE.Color(0x303728);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const nx = x / (width / 2), nz = z / (depth / 2);
+    const warpX = (fbm2(x * 0.03, z * 0.03, seed + 41) - 0.5) * width * 0.16;
+    const warpZ = (fbm2(x * 0.03 + 7.3, z * 0.03 - 3.1, seed + 43) - 0.5) * depth * 0.12;
+    const wx_ = x + warpX, wz_ = z + warpZ;
+    let h = 0;
+    for (const p of peaks) {
+      const dx = (wx_ - p.x) / p.rx, dz = (wz_ - p.z) / p.rz;
+      const d2 = dx * dx + dz * dz;
+      const val = p.h * Math.exp(-Math.pow(d2, 0.80) * 1.65);
+      if (val > h) h = val;
+    }
+    const rn = ridgedNoise(wx_ * 0.055, wz_ * 0.075, seed + 3);
+    const detail = fbm2(x * 0.10, z * 0.10, seed + 9) - 0.5;
+    h *= 0.58 + 0.68 * rn + detail * 0.16;
+    // organic oval footprint so the base never shows rectangular heightfield edges
+    const nr = Math.hypot(nx, nz);
+    const edgeNoise = (fbm2(nx * 1.7, nz * 1.7, seed + 55) - 0.5) * 0.22;
+    const organic = smoothRange(1.0, 0.55, nr + edgeNoise);
+    const boxEdge = Math.min(1, Math.max(0, Math.min(1 - Math.abs(nx), 1 - Math.abs(nz)) / 0.10));
+    const mask = organic * boxEdge;
+    h *= mask;
+    if (h < 0) h = 0;
+    // sink the outer skirt below the ground so no rectangular plane edge ever shows
+    pos.setY(i, h - 3.2 * (1 - mask));
+    uv.setXY(i, x * 0.085, z * 0.085);
+    const rel = Math.min(1, h / Math.max(1, height * 1.05));
+    const band = fbm2(x * 0.035, z * 0.11, seed + 27);
+    const snowLine = 0.64 + (fbm2(x * 0.05, z * 0.05, seed + 13) - 0.5) * 0.18;
+    tmp.copy(colBase).lerp(colMid, Math.min(1, rel * 1.9));
+    tmp.lerp(colLight, Math.max(0, rn - 0.42) * 0.78 * Math.min(1, rel * 2.1));
+    tmp.lerp(colBase, Math.max(0, 0.45 - band) * 0.35);
+    if (rel < 0.22) tmp.lerp(colMoss, (1 - rel / 0.22) * 0.32);
+    if (rel > snowLine) {
+      const snowAmt = Math.min(1, (rel - snowLine) / 0.12) * (0.55 + 0.45 * band);
+      tmp.lerp(colSnow, snowAmt);
+    }
+    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makePickaxe(mats, lean = 0.2, flip = 1) {
+  const g = new THREE.Group();
+  const handle = mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.5, 6), mats.wood, 0, 1.75, 0, true, false);
+  g.add(handle);
+  const head = mesh(new THREE.BoxGeometry(2.1, 0.26, 0.3), mats.iron, 0, 3.4, 0, true, false);
+  g.add(head);
+  for (const side of [-1, 1]) {
+    const tip = mesh(new THREE.ConeGeometry(0.19, 0.9, 5), mats.iron, side * 1.2, 3.34, 0, true, false);
+    tip.rotation.z = side * -1.15;
+    g.add(tip);
+  }
+  g.rotation.z = lean * flip;
+  return g;
+}
+
+function makeCaveSite(mats, cave, rng) {
+  const g = new THREE.Group();
+  g.position.set(cave.x, 0, cave.z);
+  g.rotation.y = cave.rot || 0;
+  const W = cave.width, H = cave.height, D = cave.depth;
+  const halfW = W * 0.5;
+  const stoneMat = mats.grunge(0x4a4034, { roughness: 0.95 });
+  const stoneDark = mats.grunge(0x2d2924, { roughness: 0.98 });
+  const caveWallMat = mats.solid(0x121418, { roughness: 0.98 });
+  const dirtMat = mats.solid(0x2c2721, { roughness: 1.0 });
+  const blackMat = new THREE.MeshBasicMaterial({ color: 0x010203, fog: false });
+
+  // worn dirt apron + tunnel floor
+  const apron = mesh(new THREE.CircleGeometry(W * 0.82, 24), dirtMat, 0, 0.028, 2.4, false, true);
+  apron.rotation.x = -Math.PI / 2;
+  apron.scale.set(1.2, 0.82, 1);
+  g.add(apron);
+  const tunnelFloorMat = new THREE.MeshBasicMaterial({ color: 0x080a0d, fog: true });
+  const floor = mesh(new THREE.PlaneGeometry(W * 0.86, D + 0.4), tunnelFloorMat, 0, 0.038, -D * 0.5 - 0.2, false, false);
+  floor.rotation.x = -Math.PI / 2;
+  g.add(floor);
+
+  // dark arched tunnel interior: a smooth vault fading into blackness with depth
+  const tunnelGeo = (() => {
+    const arcSeg = 14, zSeg = 4;
+    const pos = [], col = [], idx = [];
+    const nearC = new THREE.Color(0x0b0d12), farC = new THREE.Color(0x010203);
+    for (let iz = 0; iz <= zSeg; iz++) {
+      const t = iz / zSeg;
+      const z = -D * t - 0.2;
+      const c = nearC.clone().lerp(farC, Math.pow(t, 0.7));
+      for (let ia = 0; ia <= arcSeg; ia++) {
+        const a = Math.PI * (ia / arcSeg);
+        const wobble = 1 + 0.045 * Math.sin(a * 5 + iz * 1.7);
+        const x = Math.cos(a) * (halfW + 0.25) * wobble;
+        const y = Math.max(0.02, Math.sin(a) * H * 1.02 * wobble);
+        pos.push(x, y, z);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    for (let iz = 0; iz < zSeg; iz++) {
+      for (let ia = 0; ia < arcSeg; ia++) {
+        const a = iz * (arcSeg + 1) + ia;
+        const b = a + 1;
+        const c = a + arcSeg + 1;
+        const d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  })();
+  const tunnelMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true });
+  g.add(mesh(tunnelGeo, tunnelMat, 0, 0, 0, false, false));
+  const backCap = mesh(new THREE.CircleGeometry(1, 20), blackMat, 0, H * 0.5, -D - 0.05, false, false);
+  backCap.scale.set(halfW * 1.02, H * 0.53, 1);
+  g.add(backCap);
+
+  // irregular boulder arch framing the mouth
+  const archN = 13;
+  for (let i = 0; i < archN; i++) {
+    const t = i / (archN - 1);
+    const a = Math.PI * (0.04 + 0.92 * t);
+    const rx = halfW + 0.9;
+    const ry = H * 0.86;
+    const bx = Math.cos(a) * rx;
+    const by = Math.sin(a) * ry + 0.7;
+    const r = 1.25 + Math.sin(a) * 0.72 + rng() * 0.55;
+    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? stoneMat : stoneDark,
+      bx, by, 0.45 + rng() * 0.8, false, true);
+    rock.scale.set(1.05 + rng() * 0.35, 0.92 + rng() * 0.42, 0.82 + rng() * 0.35);
+    rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    g.add(rock);
+  }
+  // overhanging rock cap and flanking shoulder boulders
+  for (let i = 0; i < 16; i++) {
+    const top = i < 7;
+    const side = i % 2 ? 1 : -1;
+    const bx = top ? (rng() - 0.5) * W * 0.95 : side * (halfW + 2.0 + rng() * 3.4);
+    const by = top ? H + 2.4 + rng() * 3.2 : 1.0 + rng() * H * 0.9;
+    const bz = -(0.4 + rng() * 2.4);
+    const r = 1.7 + rng() * 1.75;
+    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark, bx, by, bz, false, true);
+    rock.scale.set(1.1 + rng() * 0.45, 0.9 + rng() * 0.45, 0.9 + rng() * 0.4);
+    rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    g.add(rock);
+  }
+  // rock brow overhanging the top lip of the mouth
+  for (let i = -2; i <= 2; i++) {
+    const r = 2.0 + rng() * 1.2;
+    const brow = mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? stoneMat : stoneDark,
+      i * (halfW * 0.36) + (rng() - 0.5) * 1.2, H + 1.55 + rng() * 0.8, 0.55 + rng() * 0.7, false, true);
+    brow.scale.set(1.3 + rng() * 0.35, 0.72 + rng() * 0.25, 1.2 + rng() * 0.4);
+    brow.rotation.set(rng() * 1.2, rng() * 2, rng() * 0.5);
+    g.add(brow);
+  }
+  // rough rock overburden hides the tunnel roof and ties the cave into the mountain behind
+  for (let i = 0; i < 34; i++) {
+    const over = i < 14;
+    const side = i % 2 ? 1 : -1;
+    const bx = over ? (rng() - 0.5) * W * 1.5 : side * (halfW + 4.2 + rng() * 4.4);
+    const by = over ? H + 4.2 + rng() * 6.5 : 1.0 + rng() * (H * 1.35);
+    const bz = over ? -2.2 - rng() * (D * 0.42) : 0.4 - rng() * (D * 0.60);
+    const r = over ? 2.1 + rng() * 2.3 : 1.9 + rng() * 2.0;
+    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark, bx, by, bz, false, true);
+    rock.scale.set(1.05 + rng() * 0.45, 0.9 + rng() * 0.45, 0.9 + rng() * 0.45);
+    rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    g.add(rock);
+  }
+
+  // timber mine frame just inside the mouth
+  const postH = H * 0.78;
+  for (const side of [-1, 1]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.36, 0.45, postH, 7), mats.woodDark, side * (halfW - 1.0), postH * 0.5, 1.05, true, true));
+    const brace = mesh(new THREE.BoxGeometry(0.26, 0.26, 3.0), mats.wood, side * (halfW - 1.0), postH - 0.4, 2.15, true, true);
+    brace.rotation.x = -0.42;
+    brace.rotation.z = side * 0.08;
+    g.add(brace);
+    const lantern = mesh(new THREE.SphereGeometry(0.4, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb35c }), side * (halfW - 1.0), postH * 0.7, 1.35, false, false);
+    g.add(lantern);
+  }
+  const beam = mesh(new THREE.CylinderGeometry(0.4, 0.4, W - 1.2, 7), mats.woodDark, 0, postH + 0.15, 1.05, true, true);
+  beam.rotation.z = Math.PI / 2;
+  g.add(beam);
+  const innerBeam = mesh(new THREE.BoxGeometry(W - 2.4, 1.2, 0.22), mats.wood, 0, postH - 0.1, -3.4, true, true);
+  g.add(innerBeam);
+
+  // mining props: pickaxes leaning by the mouth, mine cart, rubble and cave mushrooms
+  const px = halfW - 2.5;
+  const pickA = makePickaxe(mats, 0.26, 1);
+  pickA.position.set(px, 0.1, 2.7);
+  pickA.rotation.y = -0.5;
+  g.add(pickA);
+  const pickB = makePickaxe(mats, 0.3, -1);
+  pickB.position.set(-px, 0.1, -2.2);
+  pickB.rotation.y = 0.65;
+  g.add(pickB);
+
+  const cart = new THREE.Group();
+  cart.position.set(-halfW - 2.7, 0, 3.2);
+  cart.rotation.y = 0.45;
+  cart.add(mesh(new THREE.BoxGeometry(2.4, 0.35, 1.5), mats.woodDark, 0, 1.35, 0, true, true));
+  cart.add(mesh(new THREE.BoxGeometry(2.14, 0.12, 1.24), mats.iron, 0, 1.5, 0, true, true));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    cart.add(mesh(new THREE.BoxGeometry(0.14, 1.15, 0.14), mats.woodDark, sx * 1.05, 1.9, sz * 0.62, true, true));
+    const wheel = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.18, 10), mats.iron, sx * 0.82, 0.76, sz * 0.79, true, true);
+    wheel.rotation.x = Math.PI / 2;
+    cart.add(wheel);
+  }
+  g.add(cart);
+
+  for (let i = 0; i < 10; i++) {
+    const side = rng() < 0.5 ? -1 : 1;
+    const r = 0.35 + rng() * 0.65;
+    const rb = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark,
+      side * (halfW - 0.3 + rng() * 2.8), r * 0.5, 2.2 + rng() * 4.2, false, true);
+    rb.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    g.add(rb);
+  }
+  for (let i = 0; i < 3; i++) {
+    const m = makeMushrooms(mats, rng);
+    m.position.set((rng() < 0.5 ? -1 : 1) * (halfW - 1.8), 0.05, -2.4 - rng() * (D * 0.45));
+    g.add(m);
+  }
+  // a few stalactites hanging from the ceiling inside
+  for (let i = 0; i < 5; i++) {
+    const st = mesh(new THREE.ConeGeometry(0.32 + rng() * 0.35, 1.5 + rng() * 1.8, 5), caveWallMat,
+      (rng() - 0.5) * W * 0.5, H - 0.4, -2.5 - rng() * (D * 0.55), false, true);
+    st.rotation.x = Math.PI;
+    g.add(st);
+  }
+  return g;
+}
+
 export function buildMountains(mats, seed) {
   const rng = mulberry32((seed >>> 0) ^ 0x9e3779b9);
   const root = new THREE.Group();
-  const rockMat = mats.solid(0x333b4a, { roughness: 0.96, flatShading: true });
-  const rockDark = mats.solid(0x252b36, { roughness: 0.97, flatShading: true });
-  const snowMat = mats.solid(0x6e7888, { roughness: 0.9, flatShading: true });
-  const clusters = 16;
-  for (let i = 0; i < clusters; i++) {
-    // north horizon ridge + flanking peaks on the left/right edges
-    let X, Z, baseR, baseH;
-    if (i < 9) {
-      X = -205 + (i / 8) * 410 + (rng() - 0.5) * 36;
-      Z = -(128 + rng() * 52) - Math.abs(X) * 0.10;
-      baseR = 15 + rng() * 14;
-      baseH = 18 + rng() * 22;
-    } else {
-      const side = i % 2 === 0 ? 1 : -1;
-      X = side * (203 + rng() * 38);
-      Z = -90 + rng() * 165;
-      baseR = 13 + rng() * 12;
-      baseH = 13 + rng() * 16;
-    }
-    // keep clear of the two road entries and the playable field
-    if (Math.abs(X) < 180 && Z > -118 && Z < 110) continue;
-    if (Z > 118) continue;
-    const sx = X / S + CASTLE.x, sy = Z / S + CASTLE.y;
-    if (simDistToRoads(sx, sy) < 78) continue;
-    if (simDistToCastle(sx, sy) < 420) continue;
-    const island = new THREE.Group();
-    island.position.set(X, 0, Z);
-    const peaks = 2 + Math.floor(rng() * 3);
-    for (let k = 0; k < peaks; k++) {
-      const px = (rng() - 0.5) * baseR * 1.5;
-      const pz = (rng() - 0.5) * baseR * 0.8;
-      const r = baseR * (0.55 + rng() * 0.62);
-      const h = baseH * (0.55 + rng() * 0.72) * (k === 0 ? 1.18 : 1);
-      const peak = mesh(new THREE.ConeGeometry(r, h, 6 + Math.floor(rng() * 3), 1), k === 0 ? rockMat : rockDark, px, h * 0.42, pz, false, false);
-      peak.rotation.y = rng() * Math.PI;
-      peak.rotation.z = (rng() - 0.5) * 0.14;
-      peak.scale.z = 0.68 + rng() * 0.4;
-      island.add(peak);
-      if (h > 23 && rng() < 0.7) {
-        const cap = mesh(new THREE.ConeGeometry(r * 0.3, h * 0.24, 6, 1), snowMat, px, h * 0.42 + h * 0.37, pz, false, false);
-        cap.rotation.y = peak.rotation.y;
-        cap.rotation.z = peak.rotation.z;
-        island.add(cap);
-      }
-    }
-    root.add(island);
+  const rockMat = mats.grunge(0xffffff, { vertexColors: true, roughness: 0.96, metalness: 0.0, flatShading: false, normalScale: new THREE.Vector2(1.3, 1.3) });
+  const ranges = [
+    // north massif behind the valley (front feet stay north of the cave tunnels)
+    { x: -118, z: -154, w: 150, d: 100, h: 62 },
+    { x: 0, z: -160, w: 172, d: 106, h: 76 },
+    { x: 120, z: -154, w: 150, d: 100, h: 64 },
+    { x: -208, z: -122, w: 124, d: 100, h: 66 },
+    { x: 218, z: -124, w: 124, d: 100, h: 68 },
+    // distant silhouettes
+    { x: -52, z: -192, w: 160, d: 84, h: 88 },
+    { x: 92, z: -196, w: 145, d: 82, h: 82 },
+    // flanking side ridges
+    { x: -232, z: -58, w: 104, d: 120, h: 50 },
+    { x: 238, z: -56, w: 104, d: 120, h: 52 },
+    // south-west outcrop holding the camp cave
+    { x: -225, z: 56, w: 110, d: 50, h: 36 },
+  ];
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    const geo = makeRidgeGeometry(rng, { width: r.w, depth: r.d, height: r.h, seed: (seed >>> 0) + i * 131 });
+    root.add(mesh(geo, rockMat, r.x, 0, r.z, false, true));
   }
+  // talus boulders grounding the northern range
+  const boulderMats = [mats.stoneDark, mats.stone];
+  for (let i = 0; i < 38; i++) {
+    const x = -168 + rng() * 336;
+    const z = -104 - rng() * 22;
+    if (CAVES.some((c) => Math.hypot(x - c.x, z - c.z) < c.width * 1.05)) continue;
+    const r = 1.2 + rng() * 2.5;
+    const b = mesh(new THREE.DodecahedronGeometry(r, 0), boulderMats[i % 2], x, r * 0.42, z, false, true);
+    b.scale.set(1.1 + rng() * 0.5, 0.72 + rng() * 0.4, 1.0 + rng() * 0.5);
+    b.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+    root.add(b);
+  }
+  for (const cave of CAVES) root.add(makeCaveSite(mats, cave, rng));
   return mergeStaticGroup(root);
 }
 
@@ -3442,6 +3734,9 @@ export class World3D {
     this.pan.y += (this.panTarget.y - this.pan.y) * Math.min(1, dt * 12);
     this.clampPan();
     this.applyCamera(this.shake * 1.1);
+    // Keep atmospheric haze constant on screen: camera distance scales with zoom, so density
+    // scales inversely or zooming out darkens the whole valley into the fog colour.
+    if (this.scene.fog) this.scene.fog.density = 0.0025 / Math.max(0.34, this.zoom);
     if (this.flameMat) this.flameMat.uniforms.uTime.value = time;
   }
 
@@ -3498,6 +3793,13 @@ export class World3D {
       this.mountains = null;
     }
     this.mountains = buildMountains(this.mats, seed);
+    // warm lantern glow spilling out of the cave mouths
+    for (const cave of CAVES) {
+      const rot = cave.rot || 0;
+      const l = new THREE.PointLight(0xffa24a, 270, 30, 1.8);
+      l.position.set(cave.x + Math.sin(rot) * 3.4, 5.6, cave.z + Math.cos(rot) * 3.4);
+      this.mountains.add(l);
+    }
     this.scene.add(this.mountains);
   }
 
