@@ -136,7 +136,7 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ```
 src/core/kernel.blood          namespace zombie_gate.core: constants, Health/Timer/Life, GamePhase, EventKind/Event, GameState, helpers
 src/walls/walls.blood         namespace zombie_gate.walls: WallKind, WallSegment.build/take_damage/damage_stage, wall geometry
-src/enemies/enemies.blood     namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy entity (spawn/tick/apply_hit/slow)
+src/enemies/enemies.blood     namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy attributes (Position, Heading, Movement, EnemyMission, EnemyAttack, EnemyStatus, Armor, Bounty) + spawn/tick/apply_hit
 src/towers/towers.blood       namespace zombie_gate.towers: TowerKind/Tower/Projectile entities, stats, tower & projectile tick
 src/civilians/civilians.blood namespace zombie_gate.civilians: Civilian entity (Condition/Infection, goals, threat perception, fight/flee methods)
 src/dynamics/state.blood      namespace zombie_gate.dynamics: GameState reset & construction

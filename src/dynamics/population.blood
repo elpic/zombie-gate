@@ -10,18 +10,18 @@ pub fn wave_health_scale(wave: i32) -> f64 {
 }
 
 /// Builds a zombie, assigns its id and pushes it into the simulation.
-pub fn spawn_enemy_at(mut st: zombie_gate.core.GameState, kind: zombie_gate.enemies.EnemyKind, x: f64, y: f64, goal_x: f64, goal_y: f64, health_multiplier: f64, speed_multiplier: f64) -> u32 {
+pub fn spawn_enemy_at(mut st: zombie_gate.core.GameState, kind: zombie_gate.enemies.EnemyKind, x: f64, y: f64, health_multiplier: f64, speed_multiplier: f64) -> u32 {
     if st.enemies.len() >= zombie_gate.core.MAX_ENEMIES {
         return 0u32
     }
     let wave_health_multiplier = health_multiplier * wave_health_scale(st.wave)
-    let enemy = zombie_gate.enemies.Enemy.spawn(mut st, kind, x, y, goal_x, goal_y, wave_health_multiplier, speed_multiplier)
+    let enemy = zombie_gate.enemies.Enemy.spawn(mut st, kind, x, y, wave_health_multiplier, speed_multiplier)
     let id = enemy.id
     st.enemies.push(enemy)
     id
 }
 
-/// Spawn anywhere around the map perimeter and steer toward a random point on the castle wall.
+/// Spawn anywhere around the map perimeter; the zombie marches inward toward the castle wall.
 pub fn spawn_wave_enemy(mut st: zombie_gate.core.GameState, kind: zombie_gate.enemies.EnemyKind) -> u32 {
     let angle = st.rng.unit() * 6.283185307179586
     let cosine = std.f64.cos(angle)
@@ -33,25 +33,17 @@ pub fn spawn_wave_enemy(mut st: zombie_gate.core.GameState, kind: zombie_gate.en
     let spawn_radius = (if reach_x < reach_y { reach_x } else { reach_y }) + 12.0
     let start_x = zombie_gate.core.CASTLE_X + cosine * spawn_radius
     let start_y = zombie_gate.core.CASTLE_Y + sine * spawn_radius
-    let goal_angle = angle + (st.rng.unit() - 0.5) * 0.95
-    let goal_radius = zombie_gate.walls.wall_contact_radius(goal_angle)
-    let goal_x = zombie_gate.core.CASTLE_X + std.f64.cos(goal_angle) * goal_radius
-    let goal_y = zombie_gate.core.CASTLE_Y + std.f64.sin(goal_angle) * goal_radius
-    spawn_enemy_at(mut st, kind, start_x, start_y, goal_x, goal_y, 1.0, 1.0)
+    spawn_enemy_at(mut st, kind, start_x, start_y, 1.0, 1.0)
 }
 
 /// Spawns a Turned walker from a risen corpse with the victim's look and a small reward.
 pub fn spawn_turned_walker(mut st: zombie_gate.core.GameState, x: f64, y: f64, variant: i32) -> u32 {
-    let angle = std.f64.atan2(y - zombie_gate.core.CASTLE_Y, x - zombie_gate.core.CASTLE_X) + (st.rng.unit() - 0.5) * 0.7
-    let goal_radius = zombie_gate.walls.wall_contact_radius(angle)
-    let goal_x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * goal_radius
-    let goal_y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * goal_radius
-    let new_id = spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Turned, x, y, goal_x, goal_y, 1.0, 1.0)
+    let new_id = spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Turned, x, y, 1.0, 1.0)
     if new_id != 0u32 {
         let new_index = st.enemies.len() - 1
         let walker = st.enemies[new_index]
         walker.variant = variant
-        walker.reward_gold = 5
+        walker.reward.gold = 5
         st.enemies[new_index] = walker
     }
     zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.VillagerTurned, variant, new_id.to_i32(), 0, x, y, 0.0, 0.0)
@@ -213,7 +205,7 @@ fn lookout_alarm(st: zombie_gate.core.GameState) -> bool {
             let j = 0u64
             while j < st.enemies.len() {
                 let enemy = st.enemies[j]
-                if enemy.is_alive() && zombie_gate.core.squared_distance(lookout.x, lookout.y, enemy.x, enemy.y) < zombie_gate.civilians.WATCH_DISTANCE_SQUARED {
+                if enemy.is_alive() && zombie_gate.core.squared_distance(lookout.x, lookout.y, enemy.position.x, enemy.position.y) < zombie_gate.civilians.WATCH_DISTANCE_SQUARED {
                     return true
                 }
                 j += 1

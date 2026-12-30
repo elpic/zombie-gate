@@ -7,11 +7,11 @@ test "zombies spawn around the perimeter and steer to the castle" {
     let id = zombie_gate.dynamics.spawn_wave_enemy(mut st, zombie_gate.enemies.EnemyKind.Shambler)
     assert id != 0u32
     let e0 = st.enemies[0]
-    let d0 = zombie_gate.core.squared_distance(e0.x, e0.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
+    let d0 = zombie_gate.core.squared_distance(e0.position.x, e0.position.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
     assert d0 > 300.0 * 300.0
     zombie_gate.dynamics.tick(mut st, 0.5)
     let e1 = st.enemies[0]
-    let d1 = zombie_gate.core.squared_distance(e1.x, e1.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
+    let d1 = zombie_gate.core.squared_distance(e1.position.x, e1.position.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
     assert e1.is_alive()
     assert d1 < d0
 }
@@ -42,11 +42,7 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
     let uy = (pyi - zombie_gate.core.CASTLE_Y) / std.f64.hypot(pxi - zombie_gate.core.CASTLE_X, pyi - zombie_gate.core.CASTLE_Y)
     let sx = pxi + ux * 130.0
     let sy = pyi + uy * 130.0
-    let ga = std.f64.atan2(-uy, -ux)
-    let gr = zombie_gate.walls.wall_contact_radius(ga)
-    let gx = zombie_gate.core.CASTLE_X + std.f64.cos(ga) * gr
-    let gy = zombie_gate.core.CASTLE_Y + std.f64.sin(ga) * gr
-    let pad_id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, sx, sy, gx, gy, 1.0, 3.0)
+    let pad_id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, sx, sy, 1.0, 3.0)
     assert pad_id != 0u32
     // walker placed behind crypt 0, heading straight at the castle
     let cx = zombie_gate.core.CRYPT_X[0u64]
@@ -58,11 +54,7 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
     let cuy = cdy / cdl
     let csx = cx + cux * 120.0
     let csy = cy + cuy * 120.0
-    let cga = std.f64.atan2(-cuy, -cux)
-    let cgr = zombie_gate.walls.wall_contact_radius(cga)
-    let cgx = zombie_gate.core.CASTLE_X + std.f64.cos(cga) * cgr
-    let cgy = zombie_gate.core.CASTLE_Y + std.f64.sin(cga) * cgr
-    let crypt_id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, csx, csy, cgx, cgy, 1.0, 3.0)
+    let crypt_id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, csx, csy, 1.0, 3.0)
     assert crypt_id != 0u32
     st.keep_health.current = 100000.0
     let steps = 0u64
@@ -79,18 +71,18 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
         while i < st.enemies.len() {
             let e = st.enemies[i]
             if e.id == pad_id {
-                let d2 = zombie_gate.core.squared_distance(e.x, e.y, pxi, pyi)
+                let d2 = zombie_gate.core.squared_distance(e.position.x, e.position.y, pxi, pyi)
                 if d2 < pad_min2 { pad_min2 = d2 }
-                if e.is_attacking_wall || e.is_inside_walls {
-                    if !pad_done { pad_wall_r = std.f64.hypot(e.x - zombie_gate.core.CASTLE_X, e.y - zombie_gate.core.CASTLE_Y) }
+                if e.is_attacking() || e.is_inside_walls() {
+                    if !pad_done { pad_wall_r = std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) }
                     pad_done = true
                 }
             }
             if e.id == crypt_id {
-                let d2 = zombie_gate.core.squared_distance(e.x, e.y, cx, cy)
+                let d2 = zombie_gate.core.squared_distance(e.position.x, e.position.y, cx, cy)
                 if d2 < crypt_min2 { crypt_min2 = d2 }
-                if e.is_attacking_wall || e.is_inside_walls {
-                    if !crypt_done { crypt_wall_r = std.f64.hypot(e.x - zombie_gate.core.CASTLE_X, e.y - zombie_gate.core.CASTLE_Y) }
+                if e.is_attacking() || e.is_inside_walls() {
+                    if !crypt_done { crypt_wall_r = std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) }
                     crypt_done = true
                 }
             }
@@ -131,7 +123,7 @@ test "zombies roll slow, normal and fast gait traits" {
         assert id != 0u32
         let e = st.enemies[st.enemies.len() - 1]
         if e.gait == zombie_gate.enemies.Gait.Slow { slow += 1 } else if e.gait == zombie_gate.enemies.Gait.Fast { fast += 1 } else { normal += 1 }
-        if e.movement_speed < mut_slow_min { mut_slow_min = e.movement_speed }
+        if e.movement.speed < mut_slow_min { mut_slow_min = e.movement.speed }
         i += 1
     }
     assert slow > 0u64 && fast > 0u64 && normal > 0u64
@@ -142,7 +134,7 @@ test "zombies roll slow, normal and fast gait traits" {
 
 test "armed fallen guards shrug off part of each hit" {
     let st = zombie_gate.dynamics.new_state(32u64)
-    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 500.0, 350.0, 462.0, 350.0, 1.0, 1.0)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 500.0, 350.0, 1.0, 1.0)
     assert id != 0u32
     let idx = st.enemies.len() - 1
     let hp0 = st.enemies[idx].health.current
@@ -157,9 +149,7 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
     st.phase = zombie_gate.core.GamePhase.WaveInProgress
     st.keep_health.current = 100000.0
     // walker heading for the gate at angle 0 (even segment 0 = wood)
-    let gx = zombie_gate.core.CASTLE_X + zombie_gate.core.WALL_FACE
-    let gy = zombie_gate.core.CASTLE_Y
-    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 420.0, zombie_gate.core.CASTLE_Y, gx, gy, 1.0, 3.0)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 420.0, zombie_gate.core.CASTLE_Y, 1.0, 3.0)
     assert id != 0u32
     let steps = 0u64
     let attacking = false
@@ -169,7 +159,7 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
         let i = 0u64
         while i < st.enemies.len() {
             let e = st.enemies[i]
-            if e.id == id && e.is_attacking_wall && !e.is_inside_walls { attacking = true }
+            if e.id == id && e.is_attacking() && !e.is_inside_walls() { attacking = true }
             i += 1
         }
     }
@@ -192,9 +182,7 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
     assert st.keep_health.current < 100000.0
     // a stone wall stretch also breaks (odd segment 1)
     let ga = zombie_gate.walls.SEGMENT_ANGLE
-    let sx = zombie_gate.core.CASTLE_X + std.f64.cos(ga) * zombie_gate.core.WALL_FACE
-    let sy = zombie_gate.core.CASTLE_Y + std.f64.sin(ga) * zombie_gate.core.WALL_FACE
-    let id2 = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Brute, zombie_gate.core.CASTLE_X + std.f64.cos(ga) * 420.0, zombie_gate.core.CASTLE_Y + std.f64.sin(ga) * 420.0, sx, sy, 1.0, 3.0)
+    let id2 = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Brute, zombie_gate.core.CASTLE_X + std.f64.cos(ga) * 420.0, zombie_gate.core.CASTLE_Y + std.f64.sin(ga) * 420.0, 1.0, 3.0)
     assert id2 != 0u32
     assert st.wall_segments[1u64].kind == zombie_gate.walls.WallKind.StoneWall
     let steps4 = 0u64

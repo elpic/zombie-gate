@@ -108,23 +108,23 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
         let enemy = st.enemies[enemy_index]
         if enemy.is_alive() {
             let flags = 0u32
-            if enemy.slow_timer.is_running() { flags |= 1u32 }
+            if enemy.status.slow_timer.is_running() { flags |= 1u32 }
             if enemy.kind == zombie_gate.enemies.EnemyKind.Gatebreaker { flags |= 2u32 }
-            if enemy.flash_timer.is_running() { flags |= 4u32 }
-            if enemy.is_attacking_wall { flags |= 8u32 }
+            if enemy.status.flash_timer.is_running() { flags |= 4u32 }
+            if enemy.is_attacking() { flags |= 8u32 }
             put_u32(mut out, offset, enemy.id); offset += 4u64
             put_u32(mut out, offset, enemy.kind.code().to_u32()); offset += 4u64
             put_u32(mut out, offset, flags); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.position.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.position.y)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.health.current, 16.0)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.health.maximum, 16.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_angle(enemy.facing_angle)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.distance_walked, 32.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.slow_timer.remaining, 1000.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.flash_timer.remaining, 1000.0)); offset += 4u64
-            put_u32(mut out, offset, enemy.reward_gold.to_u32()); offset += 4u64
-            put_u32(mut out, offset, enemy.keep_damage.to_u32()); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_angle(enemy.facing.radians)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.movement.distance_walked, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.status.slow_timer.remaining, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.status.flash_timer.remaining, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, enemy.reward.gold.to_u32()); offset += 4u64
+            put_u32(mut out, offset, enemy.attack.keep_damage.to_u32()); offset += 4u64
             put_u32(mut out, offset, enemy.gait.code().to_u32()); offset += 4u64
             put_u32(mut out, offset, enemy.variant.to_u32()); offset += 4u64
             put_u32(mut out, offset, 0u32); offset += 4u64

@@ -315,17 +315,17 @@ pub fn Civilian.find_threat(this: Civilian, st: zombie_gate.core.GameState) -> T
         let enemy = st.enemies[j]
         if enemy.is_alive() {
             let relevant = if is_guard {
-                enemy.is_inside_walls || enemy.is_attacking_wall || zombie_gate.core.squared_distance(enemy.x, enemy.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y) <= GUARD_ALERT_DISTANCE_SQUARED
+                enemy.is_inside_walls() || enemy.is_attacking() || zombie_gate.core.squared_distance(enemy.position.x, enemy.position.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y) <= GUARD_ALERT_DISTANCE_SQUARED
             } else {
                 true
             }
             if relevant {
-                let distance = zombie_gate.core.squared_distance(this.x, this.y, enemy.x, enemy.y)
+                let distance = zombie_gate.core.squared_distance(this.x, this.y, enemy.position.x, enemy.position.y)
                 if distance < mut_result.distance_squared {
                     mut_result.is_present = true
                     mut_result.distance_squared = distance
-                    mut_result.x = enemy.x
-                    mut_result.y = enemy.y
+                    mut_result.x = enemy.position.x
+                    mut_result.y = enemy.position.y
                 }
             }
         }
@@ -368,10 +368,10 @@ fn nearest_enemy_infectivity(st: zombie_gate.core.GameState, x: f64, y: f64) -> 
     while i < st.enemies.len() {
         let enemy = st.enemies[i]
         if enemy.is_alive() {
-            let distance = zombie_gate.core.squared_distance(x, y, enemy.x, enemy.y)
+            let distance = zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y)
             if distance <= best_distance {
                 best_distance = distance
-                infectivity = enemy.infectivity
+                infectivity = enemy.attack.infectivity
             }
         }
         i += 1
@@ -408,7 +408,7 @@ fn strike_nearest_enemy(mut this: Civilian, mut st: zombie_gate.core.GameState, 
     while i < st.enemies.len() {
         let enemy = st.enemies[i]
         if enemy.is_alive() {
-            let distance = zombie_gate.core.squared_distance(this.x, this.y, enemy.x, enemy.y)
+            let distance = zombie_gate.core.squared_distance(this.x, this.y, enemy.position.x, enemy.position.y)
             if distance < best && distance < reach_squared {
                 best = distance
                 best_index = i
@@ -422,14 +422,14 @@ fn strike_nearest_enemy(mut this: Civilian, mut st: zombie_gate.core.GameState, 
         zombie_gate.dynamics.apply_damage(mut st, best_index, this.weapon.damage(), 4)
         let after = st.enemies[best_index]
         if after.is_alive() {
-            let dx = after.x - this.x
-            let dy = after.y - this.y
+            let dx = after.position.x - this.x
+            let dy = after.position.y - this.y
             let distance = std.f64.hypot(dx, dy)
             if distance > 0.001 {
-                after.x += dx / distance * KNOCKBACK_DISTANCE
-                after.y += dy / distance * KNOCKBACK_DISTANCE
+                after.position.x += dx / distance * KNOCKBACK_DISTANCE
+                after.position.y += dy / distance * KNOCKBACK_DISTANCE
             }
-            after.stun_timer = zombie_gate.core.Timer.starting(STUN_SECONDS)
+            after.status.stun_timer = zombie_gate.core.Timer.starting(STUN_SECONDS)
             st.enemies[best_index] = after
         }
         zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target_id.to_i32(), this.weapon.code(), this.x, this.y, aim_x, aim_y)

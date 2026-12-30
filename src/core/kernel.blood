@@ -77,6 +77,48 @@ pub fn Health.fraction(this: Health) -> f64 {
     if this.maximum <= 0.0 { 0.0 } else { clamp_f64(this.current / this.maximum, 0.0, 1.0) }
 }
 
+
+/// A point in the valley's simulation coordinates.
+@derive(Copy)
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn Position.at(x: f64, y: f64) -> Position {
+    Position { x: x, y: y }
+}
+
+pub fn Position.squared_distance_to(this: Position, other: Position) -> f64 {
+    squared_distance(this.x, this.y, other.x, other.y)
+}
+
+pub fn Position.distance_to(this: Position, other: Position) -> f64 {
+    std.f64.hypot(other.x - this.x, other.y - this.y)
+}
+
+pub fn Position.offset(this: Position, dx: f64, dy: f64) -> Position {
+    Position { x: this.x + dx, y: this.y + dy }
+}
+
+/// A direction the entity is facing, in radians.
+@derive(Copy)
+pub struct Heading {
+    pub radians: f64,
+}
+
+pub fn Heading.from_vector(dx: f64, dy: f64) -> Heading {
+    Heading { radians: std.f64.atan2(dy, dx) }
+}
+
+pub fn Heading.towards(from: Position, to: Position) -> Heading {
+    Heading { radians: std.f64.atan2(to.y - from.y, to.x - from.x) }
+}
+
+pub fn Heading.opposite(this: Heading) -> Heading {
+    Heading { radians: this.radians + 3.141592653589793 }
+}
+
 /// A countdown measured in seconds, remembering how long it was set for.
 @derive(Copy)
 pub struct Timer {
