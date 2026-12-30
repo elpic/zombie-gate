@@ -8,6 +8,6 @@ pub struct CullTarget {
     pub position: zombie_gate.core.Position,
 }
 
-pub fn CullTarget.none() -> zombie_gate.civilians.CullTarget {
-    zombie_gate.civilians.CullTarget { is_present: false, target_id: 0u32, position: zombie_gate.core.Position.at(0.0, 0.0) }
+pub fn CullTarget.none() -> CullTarget {
+    CullTarget { is_present: false, target_id: 0u32, position: zombie_gate.core.Position.at(0.0, 0.0) }
 }

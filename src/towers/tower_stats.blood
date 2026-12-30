@@ -13,6 +13,6 @@ pub struct TowerStats {
     pub projectile_speed: f64,
 }
 
-pub fn TowerStats.none() -> zombie_gate.towers.TowerStats {
-    zombie_gate.towers.TowerStats { damage: 0.0, range: 0.0, cooldown: 1.0, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 0.0 }
+pub fn TowerStats.none() -> TowerStats {
+    TowerStats { damage: 0.0, range: 0.0, cooldown: 1.0, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 0.0 }
 }

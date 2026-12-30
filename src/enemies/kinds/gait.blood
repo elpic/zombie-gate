@@ -8,7 +8,7 @@ pub enum Gait {
     Fast,
 }
 
-pub fn Gait.code(this: zombie_gate.enemies.Gait) -> i32 {
+pub fn Gait.code(this: Gait) -> i32 {
     match this {
         .Slow => 0,
         .Normal => 1,
@@ -16,7 +16,7 @@ pub fn Gait.code(this: zombie_gate.enemies.Gait) -> i32 {
     }
 }
 
-pub fn Gait.speed_multiplier(this: zombie_gate.enemies.Gait) -> f64 {
+pub fn Gait.speed_multiplier(this: Gait) -> f64 {
     match this {
         .Slow => 0.8,
         .Fast => 1.3,
@@ -24,7 +24,7 @@ pub fn Gait.speed_multiplier(this: zombie_gate.enemies.Gait) -> f64 {
     }
 }
 
-pub fn Gait.health_multiplier(this: zombie_gate.enemies.Gait) -> f64 {
+pub fn Gait.health_multiplier(this: Gait) -> f64 {
     match this {
         .Slow => 1.12,
         .Fast => 0.88,
@@ -32,6 +32,6 @@ pub fn Gait.health_multiplier(this: zombie_gate.enemies.Gait) -> f64 {
     }
 }
 
-pub fn Gait.roll(roll: f64) -> zombie_gate.enemies.Gait {
-    if roll < 0.26 { zombie_gate.enemies.Gait.Slow } else if roll < 0.72 { zombie_gate.enemies.Gait.Normal } else { zombie_gate.enemies.Gait.Fast }
+pub fn Gait.roll(roll: f64) -> Gait {
+    if roll < 0.26 { Gait.Slow } else if roll < 0.72 { Gait.Normal } else { Gait.Fast }
 }

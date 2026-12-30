@@ -37,69 +37,69 @@ pub const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
 pub const CRYPT_CLEARANCE: f64 = 44.0
 pub const CRYPT_AVOIDANCE_RADIUS: f64 = 62.0
 
-pub fn Health.full(maximum: f64) -> zombie_gate.core.Health {
-    zombie_gate.core.Health { current: maximum, maximum: maximum }
+pub fn Health.full(maximum: f64) -> Health {
+    Health { current: maximum, maximum: maximum }
 }
 
-pub fn Health.empty() -> zombie_gate.core.Health {
-    zombie_gate.core.Health { current: 0.0, maximum: 0.0 }
+pub fn Health.empty() -> Health {
+    Health { current: 0.0, maximum: 0.0 }
 }
 
-pub fn Health.damage(mut this: zombie_gate.core.Health, amount: f64) {
+pub fn Health.damage(mut this: Health, amount: f64) {
     this.current -= amount
     if this.current < 0.0 { this.current = 0.0 }
 }
 
-pub fn Health.is_depleted(this: zombie_gate.core.Health) -> bool {
+pub fn Health.is_depleted(this: Health) -> bool {
     this.current <= 0.0
 }
 
-pub fn Health.fraction(this: zombie_gate.core.Health) -> f64 {
+pub fn Health.fraction(this: Health) -> f64 {
     if this.maximum <= 0.0 { 0.0 } else { clamp_f64(this.current / this.maximum, 0.0, 1.0) }
 }
 
-pub fn Position.at(x: f64, y: f64) -> zombie_gate.core.Position {
-    zombie_gate.core.Position { x: x, y: y }
+pub fn Position.at(x: f64, y: f64) -> Position {
+    Position { x: x, y: y }
 }
 
-pub fn Position.squared_distance_to(this: zombie_gate.core.Position, other: zombie_gate.core.Position) -> f64 {
+pub fn Position.squared_distance_to(this: Position, other: Position) -> f64 {
     squared_distance(this.x, this.y, other.x, other.y)
 }
 
-pub fn Position.distance_to(this: zombie_gate.core.Position, other: zombie_gate.core.Position) -> f64 {
+pub fn Position.distance_to(this: Position, other: Position) -> f64 {
     std.f64.hypot(other.x - this.x, other.y - this.y)
 }
 
-pub fn Position.offset(this: zombie_gate.core.Position, dx: f64, dy: f64) -> zombie_gate.core.Position {
-    zombie_gate.core.Position { x: this.x + dx, y: this.y + dy }
+pub fn Position.offset(this: Position, dx: f64, dy: f64) -> Position {
+    Position { x: this.x + dx, y: this.y + dy }
 }
 
-pub fn Position.within_distance(this: zombie_gate.core.Position, other: zombie_gate.core.Position, radius: f64) -> bool {
+pub fn Position.within_distance(this: Position, other: Position, radius: f64) -> bool {
     this.squared_distance_to(other) <= radius * radius
 }
 
-pub fn Heading.from_vector(dx: f64, dy: f64) -> zombie_gate.core.Heading {
-    zombie_gate.core.Heading { radians: std.f64.atan2(dy, dx) }
+pub fn Heading.from_vector(dx: f64, dy: f64) -> Heading {
+    Heading { radians: std.f64.atan2(dy, dx) }
 }
 
-pub fn Heading.towards(from: zombie_gate.core.Position, to: zombie_gate.core.Position) -> zombie_gate.core.Heading {
-    zombie_gate.core.Heading { radians: std.f64.atan2(to.y - from.y, to.x - from.x) }
+pub fn Heading.towards(from: Position, to: Position) -> Heading {
+    Heading { radians: std.f64.atan2(to.y - from.y, to.x - from.x) }
 }
 
-pub fn Heading.opposite(this: zombie_gate.core.Heading) -> zombie_gate.core.Heading {
-    zombie_gate.core.Heading { radians: this.radians + 3.141592653589793 }
+pub fn Heading.opposite(this: Heading) -> Heading {
+    Heading { radians: this.radians + 3.141592653589793 }
 }
 
-pub fn Timer.finished() -> zombie_gate.core.Timer {
-    zombie_gate.core.Timer { remaining: 0.0, duration: 0.0 }
+pub fn Timer.finished() -> Timer {
+    Timer { remaining: 0.0, duration: 0.0 }
 }
 
-pub fn Timer.starting(seconds: f64) -> zombie_gate.core.Timer {
-    zombie_gate.core.Timer { remaining: seconds, duration: seconds }
+pub fn Timer.starting(seconds: f64) -> Timer {
+    Timer { remaining: seconds, duration: seconds }
 }
 
 /// Advances the timer; returns true when it has run out.
-pub fn Timer.tick(mut this: zombie_gate.core.Timer, delta: f64) -> bool {
+pub fn Timer.tick(mut this: Timer, delta: f64) -> bool {
     if this.remaining > 0.0 {
         this.remaining -= delta
         if this.remaining < 0.0 { this.remaining = 0.0 }
@@ -107,15 +107,15 @@ pub fn Timer.tick(mut this: zombie_gate.core.Timer, delta: f64) -> bool {
     this.remaining <= 0.0
 }
 
-pub fn Timer.is_running(this: zombie_gate.core.Timer) -> bool {
+pub fn Timer.is_running(this: Timer) -> bool {
     this.remaining > 0.0
 }
 
-pub fn Timer.elapsed_fraction(this: zombie_gate.core.Timer) -> f64 {
+pub fn Timer.elapsed_fraction(this: Timer) -> f64 {
     if this.duration <= 0.0 { 1.0 } else { 1.0 - this.remaining / this.duration }
 }
 
-pub fn GamePhase.code(this: zombie_gate.core.GamePhase) -> i32 {
+pub fn GamePhase.code(this: GamePhase) -> i32 {
     match this {
         .Preparing => 0,
         .WaveInProgress => 1,
@@ -124,7 +124,7 @@ pub fn GamePhase.code(this: zombie_gate.core.GamePhase) -> i32 {
     }
 }
 
-pub fn EventKind.code(this: zombie_gate.core.EventKind) -> i32 {
+pub fn EventKind.code(this: EventKind) -> i32 {
     match this {
         .TowerFired => 1,
         .EnemyHit => 2,
@@ -190,8 +190,8 @@ pub fn encode_angle(angle: f64) -> u32 {
     if value < 0.0 { 0u32 } else if value >= 65535.0 { 65535u32 } else { value.to_u32() }
 }
 
-pub fn emit(mut st: zombie_gate.core.GameState, kind: zombie_gate.core.EventKind, subject: i32, value: i32, detail: i32, x: f64, y: f64, z: f64, w: f64) {
+pub fn emit(mut st: GameState, kind: EventKind, subject: i32, value: i32, detail: i32, x: f64, y: f64, z: f64, w: f64) {
     if st.events.len() < MAX_EVENTS {
-        st.events.push(zombie_gate.core.Event { kind: kind, subject: subject, value: value, detail: detail, x: x, y: y, z: z, w: w })
+        st.events.push(Event { kind: kind, subject: subject, value: value, detail: detail, x: x, y: y, z: z, w: w })
     }
 }

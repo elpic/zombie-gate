@@ -10,8 +10,8 @@ pub struct EnemyStatus {
     pub flash_timer: zombie_gate.core.Timer,
 }
 
-pub fn EnemyStatus.fresh() -> zombie_gate.enemies.EnemyStatus {
-    zombie_gate.enemies.EnemyStatus {
+pub fn EnemyStatus.fresh() -> EnemyStatus {
+    EnemyStatus {
         stun_timer: zombie_gate.core.Timer.finished(),
         feeding_timer: zombie_gate.core.Timer.finished(),
         slow_factor: 1.0,

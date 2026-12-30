@@ -13,7 +13,7 @@ pub enum EnemyKind {
     FallenGuard,
 }
 
-pub fn EnemyKind.code(this: zombie_gate.enemies.EnemyKind) -> i32 {
+pub fn EnemyKind.code(this: EnemyKind) -> i32 {
     match this {
         .Shambler => 0,
         .Runner => 1,
@@ -26,7 +26,7 @@ pub fn EnemyKind.code(this: zombie_gate.enemies.EnemyKind) -> i32 {
     }
 }
 
-pub fn EnemyKind.from_code(code: i32) -> zombie_gate.enemies.EnemyKind {
+pub fn EnemyKind.from_code(code: i32) -> EnemyKind {
     match code {
         1 => .Runner,
         2 => .Brute,
@@ -39,15 +39,15 @@ pub fn EnemyKind.from_code(code: i32) -> zombie_gate.enemies.EnemyKind {
     }
 }
 
-pub fn EnemyKind.blueprint(this: zombie_gate.enemies.EnemyKind) -> zombie_gate.enemies.EnemyBlueprint {
+pub fn EnemyKind.blueprint(this: EnemyKind) -> EnemyBlueprint {
     match this {
-        .Shambler => zombie_gate.enemies.EnemyBlueprint { health: 44.0, movement_speed: 38.0, reward_gold: 7, keep_damage: 6, wall_damage: 5.5, armor: 0.0, infectivity: 1.0 },
-        .Runner => zombie_gate.enemies.EnemyBlueprint { health: 30.0, movement_speed: 66.0, reward_gold: 9, keep_damage: 5, wall_damage: 4.0, armor: 0.0, infectivity: 0.95 },
-        .Brute => zombie_gate.enemies.EnemyBlueprint { health: 210.0, movement_speed: 26.0, reward_gold: 26, keep_damage: 18, wall_damage: 18.0, armor: 0.0, infectivity: 0.7 },
-        .Bloater => zombie_gate.enemies.EnemyBlueprint { health: 90.0, movement_speed: 31.0, reward_gold: 15, keep_damage: 10, wall_damage: 9.0, armor: 0.0, infectivity: 1.8 },
-        .Gatebreaker => zombie_gate.enemies.EnemyBlueprint { health: 1800.0, movement_speed: 28.0, reward_gold: 250, keep_damage: 60, wall_damage: 30.0, armor: 0.0, infectivity: 2.4 },
-        .Sprinter => zombie_gate.enemies.EnemyBlueprint { health: 32.0, movement_speed: 86.0, reward_gold: 10, keep_damage: 4, wall_damage: 4.0, armor: 0.0, infectivity: 1.1 },
-        .Turned => zombie_gate.enemies.EnemyBlueprint { health: 46.0, movement_speed: 44.0, reward_gold: 8, keep_damage: 6, wall_damage: 5.0, armor: 0.0, infectivity: 1.0 },
-        .FallenGuard => zombie_gate.enemies.EnemyBlueprint { health: 120.0, movement_speed: 34.0, reward_gold: 20, keep_damage: 12, wall_damage: 12.0, armor: 0.25, infectivity: 0.85 },
+        .Shambler => EnemyBlueprint { health: 44.0, movement_speed: 38.0, reward_gold: 7, keep_damage: 6, wall_damage: 5.5, armor: 0.0, infectivity: 1.0 },
+        .Runner => EnemyBlueprint { health: 30.0, movement_speed: 66.0, reward_gold: 9, keep_damage: 5, wall_damage: 4.0, armor: 0.0, infectivity: 0.95 },
+        .Brute => EnemyBlueprint { health: 210.0, movement_speed: 26.0, reward_gold: 26, keep_damage: 18, wall_damage: 18.0, armor: 0.0, infectivity: 0.7 },
+        .Bloater => EnemyBlueprint { health: 90.0, movement_speed: 31.0, reward_gold: 15, keep_damage: 10, wall_damage: 9.0, armor: 0.0, infectivity: 1.8 },
+        .Gatebreaker => EnemyBlueprint { health: 1800.0, movement_speed: 28.0, reward_gold: 250, keep_damage: 60, wall_damage: 30.0, armor: 0.0, infectivity: 2.4 },
+        .Sprinter => EnemyBlueprint { health: 32.0, movement_speed: 86.0, reward_gold: 10, keep_damage: 4, wall_damage: 4.0, armor: 0.0, infectivity: 1.1 },
+        .Turned => EnemyBlueprint { health: 46.0, movement_speed: 44.0, reward_gold: 8, keep_damage: 6, wall_damage: 5.0, armor: 0.0, infectivity: 1.0 },
+        .FallenGuard => EnemyBlueprint { health: 120.0, movement_speed: 34.0, reward_gold: 20, keep_damage: 12, wall_damage: 12.0, armor: 0.25, infectivity: 0.85 },
     }
 }

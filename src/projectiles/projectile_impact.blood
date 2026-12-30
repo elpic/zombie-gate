@@ -4,5 +4,5 @@ namespace zombie_gate.projectiles;
 pub struct ProjectileImpact {
     pub damage: f64,
     pub splash_radius: f64,
-    pub slowdown: zombie_gate.projectiles.SlowEffect,
+    pub slowdown: SlowEffect,
 }

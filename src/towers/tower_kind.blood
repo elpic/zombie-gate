@@ -10,7 +10,7 @@ pub enum TowerKind {
     StormCoil,
 }
 
-pub fn TowerKind.code(this: zombie_gate.towers.TowerKind) -> i32 {
+pub fn TowerKind.code(this: TowerKind) -> i32 {
     match this {
         .Empty => 0,
         .Watchtower => 1,
@@ -20,7 +20,7 @@ pub fn TowerKind.code(this: zombie_gate.towers.TowerKind) -> i32 {
     }
 }
 
-pub fn TowerKind.from_code(code: i32) -> zombie_gate.towers.TowerKind {
+pub fn TowerKind.from_code(code: i32) -> TowerKind {
     match code {
         1 => .Watchtower,
         2 => .Bombard,

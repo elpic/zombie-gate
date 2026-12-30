@@ -8,10 +8,10 @@ pub struct Threat {
     pub position: zombie_gate.core.Position,
 }
 
-pub fn Threat.none() -> zombie_gate.civilians.Threat {
-    zombie_gate.civilians.Threat { is_present: false, distance_squared: 1.0e18, position: zombie_gate.core.Position.at(0.0, 0.0) }
+pub fn Threat.none() -> Threat {
+    Threat { is_present: false, distance_squared: 1.0e18, position: zombie_gate.core.Position.at(0.0, 0.0) }
 }
 
-pub fn Threat.is_within(this: zombie_gate.civilians.Threat, radius: f64) -> bool {
+pub fn Threat.is_within(this: Threat, radius: f64) -> bool {
     this.is_present && this.distance_squared <= radius * radius
 }

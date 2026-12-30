@@ -44,15 +44,15 @@ pub const CULL_UNARMED_COOLDOWN_SECONDS: f64 = 1.5
 @derive(Copy)
 pub struct Civilian {
     pub id: u32,
-    pub condition: zombie_gate.civilians.Condition,
+    pub condition: Condition,
     pub home: i32,
     pub slot: i32,
-    pub role: zombie_gate.civilians.CivilianRole,
-    pub pose: zombie_gate.civilians.Pose,
-    pub weapon: zombie_gate.civilians.Weapon,
-    pub traits: zombie_gate.civilians.PersonTraits,
+    pub role: CivilianRole,
+    pub pose: Pose,
+    pub weapon: Weapon,
+    pub traits: PersonTraits,
     pub variant: i32,
-    pub activity: zombie_gate.civilians.Activity,
+    pub activity: Activity,
     pub position: zombie_gate.core.Position,
     pub home_position: zombie_gate.core.Position,
     pub look_at: zombie_gate.core.Position,
@@ -64,59 +64,59 @@ pub struct Civilian {
 
 // ── Condition queries & transitions ──────────────────────────────────────────────────────────
 
-pub fn Civilian.is_healthy(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_healthy(this: Civilian) -> bool {
     this.condition is .Healthy
 }
 
-pub fn Civilian.is_infected(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_infected(this: Civilian) -> bool {
     this.condition is .Infected
 }
 
-pub fn Civilian.is_dead_body(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_dead_body(this: Civilian) -> bool {
     this.condition is .Dead
 }
 
-pub fn Civilian.is_turned(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_turned(this: Civilian) -> bool {
     this.condition is .Turned
 }
 
-pub fn Civilian.is_executed(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_executed(this: Civilian) -> bool {
     this.condition is .Executed
 }
 
 /// Still occupies a slot / appears in the snapshot (turned walkers and culled bodies are gone).
-pub fn Civilian.is_present(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_present(this: Civilian) -> bool {
     !this.is_turned() && !this.is_executed()
 }
 
 /// Someone who is visibly infected or a corpse that might still rise: a culling candidate.
-pub fn Civilian.might_be_infected(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.might_be_infected(this: Civilian) -> bool {
     this.is_infected() || this.is_dead_body()
 }
 
 /// Whether this person is willing and able to put down a possibly infected neighbour.
-pub fn Civilian.can_cull_infected(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.can_cull_infected(this: Civilian) -> bool {
     this.is_healthy() && this.traits.will_cull_infected && !this.traits.is_miedoso
 }
 
-pub fn Civilian.is_alive(this: zombie_gate.civilians.Civilian) -> bool {
+pub fn Civilian.is_alive(this: Civilian) -> bool {
     this.is_healthy() || this.is_infected()
 }
 
-pub fn Civilian.is_sleeping_prey(this: zombie_gate.civilians.Civilian) -> bool {
-    this.is_healthy() && this.role == zombie_gate.civilians.CivilianRole.Sleeper && this.activity == zombie_gate.civilians.Activity.AtEase
+pub fn Civilian.is_sleeping_prey(this: Civilian) -> bool {
+    this.is_healthy() && this.role == CivilianRole.Sleeper && this.activity == Activity.AtEase
 }
 
-pub fn Civilian.is_awake_prey(this: zombie_gate.civilians.Civilian) -> bool {
-    this.is_healthy() && this.role != zombie_gate.civilians.CivilianRole.CastleGuard && this.role != zombie_gate.civilians.CivilianRole.Sleeper && this.activity != zombie_gate.civilians.Activity.Fighting
+pub fn Civilian.is_awake_prey(this: Civilian) -> bool {
+    this.is_healthy() && this.role != CivilianRole.CastleGuard && this.role != CivilianRole.Sleeper && this.activity != Activity.Fighting
 }
 
-pub fn Civilian.can_fight(this: zombie_gate.civilians.Civilian) -> bool {
-    this.is_healthy() && this.weapon != zombie_gate.civilians.Weapon.None && !this.traits.is_miedoso
+pub fn Civilian.can_fight(this: Civilian) -> bool {
+    this.is_healthy() && this.weapon != Weapon.None && !this.traits.is_miedoso
 }
 
 /// Snapshot state code: 0 at ease, 1 panic, 2 infected, 3 huddle, 4 return, 5 fight, 6 dead body.
-pub fn Civilian.snapshot_state_code(this: zombie_gate.civilians.Civilian) -> i32 {
+pub fn Civilian.snapshot_state_code(this: Civilian) -> i32 {
     match this.condition {
         .Healthy => this.activity.code(),
         .Infected { infection: _ } => 2,
@@ -127,7 +127,7 @@ pub fn Civilian.snapshot_state_code(this: zombie_gate.civilians.Civilian) -> i32
 }
 
 /// Remaining / total seconds of the active countdown (infection turn or corpse reanimation).
-pub fn Civilian.condition_timer(this: zombie_gate.civilians.Civilian) -> zombie_gate.core.Timer {
+pub fn Civilian.condition_timer(this: Civilian) -> zombie_gate.core.Timer {
     match this.condition {
         .Infected { infection } => infection.turn_timer,
         .Dead { infection } => infection.reanimation_timer,
@@ -136,44 +136,44 @@ pub fn Civilian.condition_timer(this: zombie_gate.civilians.Civilian) -> zombie_
 }
 
 /// Direction this person naturally faces while resting: toward their fire / chat partner / outward post.
-pub fn Civilian.idle_angle(this: zombie_gate.civilians.Civilian) -> f64 {
+pub fn Civilian.idle_angle(this: Civilian) -> f64 {
     let base = std.f64.atan2(this.look_at.y - this.position.y, this.look_at.x - this.position.x)
-    if this.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+    if this.role == CivilianRole.CastleGuard {
         base + std.f64.sin(this.distance_walked * 0.7) * 0.28
     } else {
         base
     }
 }
 
-pub fn infect(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, biter_x: f64, biter_y: f64, infectivity: f64) -> zombie_gate.civilians.Civilian {
-    let infection = zombie_gate.civilians.Infection.from_bite(infectivity, st.rng.unit())
-    this.condition = zombie_gate.civilians.Condition.Infected { infection: infection }
-    this.activity = zombie_gate.civilians.Activity.AtEase
+pub fn infect(mut this: Civilian, mut st: zombie_gate.core.GameState, biter_x: f64, biter_y: f64, infectivity: f64) -> Civilian {
+    let infection = Infection.from_bite(infectivity, st.rng.unit())
+    this.condition = Condition.Infected { infection: infection }
+    this.activity = Activity.AtEase
     this.facing.radians = std.f64.atan2(biter_y - this.position.y, biter_x - this.position.x)
     zombie_gate.core.publish(mut st, zombie_gate.core.DomainEvent.VillagerInfected { variant: this.variant, position: this.position, infectivity: infection.severity })
     this
 }
 
 /// Progresses infection / corpse timers; turns the body into a walker once reanimation completes.
-pub fn advance_condition(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, delta: f64) -> zombie_gate.civilians.Civilian {
+pub fn advance_condition(mut this: Civilian, mut st: zombie_gate.core.GameState, delta: f64) -> Civilian {
     let condition = this.condition
     match condition {
         .Infected { infection } => {
             let updated = infection
             if updated.turn_timer.tick(delta) {
                 // the victim dies; the corpse now waits on its own reanimation timer
-                this.condition = zombie_gate.civilians.Condition.Dead { infection: updated }
+                this.condition = Condition.Dead { infection: updated }
             } else {
-                this.condition = zombie_gate.civilians.Condition.Infected { infection: updated }
+                this.condition = Condition.Infected { infection: updated }
             }
         },
         .Dead { infection } => {
             let updated = infection
             if updated.reanimation_timer.tick(delta) {
                 zombie_gate.core.publish(mut st, zombie_gate.core.DomainEvent.VillagerTurned { variant: this.variant, position: this.position })
-                this.condition = zombie_gate.civilians.Condition.Turned
+                this.condition = Condition.Turned
             } else {
-                this.condition = zombie_gate.civilians.Condition.Dead { infection: updated }
+                this.condition = Condition.Dead { infection: updated }
             }
         },
         _ => {},
@@ -184,9 +184,9 @@ pub fn advance_condition(mut this: zombie_gate.civilians.Civilian, mut st: zombi
 // ── Threat perception ────────────────────────────────────────────────────────────────────────
 
 /// Nearest zombie this person cares about: guards only worry about the castle perimeter, campers about any.
-pub fn Civilian.find_threat(this: zombie_gate.civilians.Civilian, st: zombie_gate.core.GameState) -> zombie_gate.civilians.Threat {
-    let mut_result = zombie_gate.civilians.Threat.none()
-    let is_guard = this.role == zombie_gate.civilians.CivilianRole.CastleGuard
+pub fn Civilian.find_threat(this: Civilian, st: zombie_gate.core.GameState) -> Threat {
+    let mut_result = Threat.none()
+    let is_guard = this.role == CivilianRole.CastleGuard
     let count = st.enemies.len()
     let j = 0u64
     while j < count {
@@ -212,7 +212,7 @@ pub fn Civilian.find_threat(this: zombie_gate.civilians.Civilian, st: zombie_gat
     mut_result
 }
 
-fn bitten_neighbour_nearby(this: zombie_gate.civilians.Civilian, st: zombie_gate.core.GameState) -> bool {
+fn bitten_neighbour_nearby(this: Civilian, st: zombie_gate.core.GameState) -> bool {
     let count = st.civilians.len()
     let i = 0u64
     while i < count {
@@ -227,7 +227,7 @@ fn bitten_neighbour_nearby(this: zombie_gate.civilians.Civilian, st: zombie_gate
 
 /// Whether this person notices the nearby threat (sleepers only wake to a bite beside them; the lookout
 /// senses further; a shouted alarm wakes the whole awake camp).
-pub fn Civilian.notices_threat(this: zombie_gate.civilians.Civilian, st: zombie_gate.core.GameState, threat: zombie_gate.civilians.Threat, watcher_alert: bool) -> bool {
+pub fn Civilian.notices_threat(this: Civilian, st: zombie_gate.core.GameState, threat: Threat, watcher_alert: bool) -> bool {
     if !threat.is_present || !this.is_healthy() {
         return false
     }
@@ -260,7 +260,7 @@ fn nearest_enemy_infectivity(st: zombie_gate.core.GameState, x: f64, y: f64) -> 
 // ── Movement & combat helpers ────────────────────────────────────────────────────────────────
 
 /// Steps toward a point; returns true when the person has arrived.
-pub fn Civilian.move_towards(mut this: zombie_gate.civilians.Civilian, target_x: f64, target_y: f64, speed: f64, delta: f64) -> bool {
+pub fn Civilian.move_towards(mut this: Civilian, target_x: f64, target_y: f64, speed: f64, delta: f64) -> bool {
     let dx = target_x - this.position.x
     let dy = target_y - this.position.y
     let distance = std.f64.hypot(dx, dy)
@@ -274,7 +274,7 @@ pub fn Civilian.move_towards(mut this: zombie_gate.civilians.Civilian, target_x:
 }
 
 /// Swings this person's weapon at the closest zombie within reach (damage, knockback, stun).
-fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, aim_x: f64, aim_y: f64) -> zombie_gate.civilians.Civilian {
+fn strike_nearest_enemy(mut this: Civilian, mut st: zombie_gate.core.GameState, aim_x: f64, aim_y: f64) -> Civilian {
     let reach = this.weapon.reach()
     if this.attack_cooldown.is_running() || reach <= 0.0 {
         return this
@@ -316,16 +316,16 @@ fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: zombie
     this
 }
 
-fn begin_panic(mut st: zombie_gate.core.GameState, mut this: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.Civilian {
+fn begin_panic(mut st: zombie_gate.core.GameState, mut this: Civilian) -> Civilian {
     zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.VillagerPanicked, this.variant, this.role.code(), this.snapshot_state_code(), this.position.x, this.position.y, 0.0, 0.0)
-    this.activity = zombie_gate.civilians.Activity.Panicking
+    this.activity = Activity.Panicking
     this.calm_timer = zombie_gate.core.Timer.finished()
     this
 }
 
 // ── Guard behaviour ──────────────────────────────────────────────────────────────────────────
 
-pub fn Civilian.guard_clamp(mut this: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.Civilian {
+pub fn Civilian.guard_clamp(mut this: Civilian) -> Civilian {
     let cdx = this.position.x - zombie_gate.core.CASTLE_X
     let cdy = this.position.y - zombie_gate.core.CASTLE_Y
     let cd = std.f64.hypot(cdx, cdy)
@@ -354,7 +354,7 @@ pub fn Civilian.guard_clamp(mut this: zombie_gate.civilians.Civilian) -> zombie_
     this
 }
 
-fn guard_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+fn guard_flee(mut this: Civilian, threat: Threat, delta: f64) -> Civilian {
     // bolt away from the threat, curving around the keep so they don't pin on the wall
     let ddx = this.position.x - threat.position.x
     let ddy = this.position.y - threat.position.y
@@ -382,12 +382,12 @@ fn guard_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civi
 }
 
 /// Miedoso guard: refuses to use their weapon, bolts, huddles when safe, then creeps back to their post.
-fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+fn guard_coward_update(mut this: Civilian, mut st: zombie_gate.core.GameState, threat: Threat, delta: f64) -> Civilian {
     let scared_now = threat.is_within(GUARD_FEAR_RADIUS)
     match this.activity {
         .Panicking => {
             if !threat.is_within(SAFE_RADIUS) {
-                this.activity = zombie_gate.civilians.Activity.Huddled
+                this.activity = Activity.Huddled
                 this.calm_timer = zombie_gate.core.Timer.starting(GUARD_CALM_SECONDS)
                 this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
             } else {
@@ -398,7 +398,7 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_
             if scared_now {
                 this = begin_panic(mut st, mut this)
             } else if this.calm_timer.tick(delta) {
-                this.activity = zombie_gate.civilians.Activity.Returning
+                this.activity = Activity.Returning
             }
         },
         .Returning => {
@@ -407,7 +407,7 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_
             } else if this.move_towards(this.home_position.x, this.home_position.y, WALK_SPEED, delta) {
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
-                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.activity = Activity.AtEase
             } else {
                 this = this.guard_clamp()
             }
@@ -416,7 +416,7 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_
             if scared_now {
                 this = begin_panic(mut st, mut this)
             } else {
-                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.activity = Activity.AtEase
                 this.distance_walked += delta
                 this.facing.radians = this.idle_angle()
             }
@@ -427,22 +427,22 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_
 
 /// Brave guard: runs to the threatened stretch of wall (stabbing out from just inside the curtain)
 /// or chases intruders who have breached into the courtyard.
-fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+fn guard_brave_update(mut this: Civilian, mut st: zombie_gate.core.GameState, threat: Threat, delta: f64) -> Civilian {
     if !threat.is_present {
-        if this.activity == zombie_gate.civilians.Activity.Fighting {
-            this.activity = zombie_gate.civilians.Activity.Returning
+        if this.activity == Activity.Fighting {
+            this.activity = Activity.Returning
         }
-        if this.activity == zombie_gate.civilians.Activity.Returning {
+        if this.activity == Activity.Returning {
             if this.move_towards(this.home_position.x, this.home_position.y, WALK_SPEED, delta) {
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
-                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.activity = Activity.AtEase
                 this.facing.radians = this.idle_angle()
             } else {
                 this = this.guard_clamp()
             }
         } else {
-            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.activity = Activity.AtEase
             this.distance_walked += delta
             this.facing.radians = this.idle_angle()
         }
@@ -456,7 +456,7 @@ fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_g
         defense_x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * GUARD_DEFENSE_RADIUS
         defense_y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * GUARD_DEFENSE_RADIUS
     }
-    this.activity = zombie_gate.civilians.Activity.Fighting
+    this.activity = Activity.Fighting
     this.calm_timer = zombie_gate.core.Timer.finished()
     this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
     let reach = this.weapon.reach()
@@ -473,7 +473,7 @@ fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_g
 
 // ── Camp villager behaviour ──────────────────────────────────────────────────────────────────
 
-fn camp_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+fn camp_flee(mut this: Civilian, threat: Threat, delta: f64) -> Civilian {
     // run screaming away from the nearest zombie, weaving in panic and steering off the map edges
     let ddx = this.position.x - threat.position.x
     let ddy = this.position.y - threat.position.y
@@ -505,15 +505,15 @@ fn camp_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civil
     this
 }
 
-fn camp_panic_logic(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, threat: zombie_gate.civilians.Threat, watcher_alert: bool, delta: f64) -> zombie_gate.civilians.Civilian {
+fn camp_panic_logic(mut this: Civilian, mut st: zombie_gate.core.GameState, threat: Threat, watcher_alert: bool, delta: f64) -> Civilian {
     let aware = this.notices_threat(st, threat, watcher_alert)
-    if aware && this.activity != zombie_gate.civilians.Activity.Panicking {
+    if aware && this.activity != Activity.Panicking {
         this = begin_panic(mut st, mut this)
     }
     match this.activity {
         .Panicking => {
             if !threat.is_within(SAFE_RADIUS) {
-                this.activity = zombie_gate.civilians.Activity.Huddled
+                this.activity = Activity.Huddled
                 this.calm_timer = zombie_gate.core.Timer.starting(CAMP_CALM_SECONDS)
                 this.facing.radians = std.f64.atan2(this.look_at.y - this.position.y, this.look_at.x - this.position.x)
             } else {
@@ -522,39 +522,39 @@ fn camp_panic_logic(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gat
         },
         .Huddled => {
             if this.calm_timer.tick(delta) {
-                this.activity = zombie_gate.civilians.Activity.Returning
+                this.activity = Activity.Returning
             }
         },
         .Returning => {
             if this.move_towards(this.home_position.x, this.home_position.y, WALK_SPEED, delta) {
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
-                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.activity = Activity.AtEase
                 this.facing.radians = this.idle_angle()
             }
         },
         _ => {
-            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.activity = Activity.AtEase
             this.facing.radians = this.idle_angle()
         },
     }
     this
 }
 
-fn armed_camper_update(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+fn armed_camper_update(mut this: Civilian, mut st: zombie_gate.core.GameState, threat: Threat, delta: f64) -> Civilian {
     if threat.is_within(ENGAGE_RADIUS) {
-        this.activity = zombie_gate.civilians.Activity.Fighting
+        this.activity = Activity.Fighting
         this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
         this = strike_nearest_enemy(mut this, mut st, threat.position.x, threat.position.y)
     } else {
-        if this.activity == zombie_gate.civilians.Activity.Fighting { this.activity = zombie_gate.civilians.Activity.AtEase }
+        if this.activity == Activity.Fighting { this.activity = Activity.AtEase }
         this.facing.radians = this.idle_angle()
     }
     this
 }
 
-fn find_cull_target(st: zombie_gate.core.GameState, observer: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.CullTarget {
-    let target = zombie_gate.civilians.CullTarget.none()
+fn find_cull_target(st: zombie_gate.core.GameState, observer: Civilian) -> CullTarget {
+    let target = CullTarget.none()
     let count = st.civilians.len()
     let i = 0u64
     while i < count {
@@ -570,14 +570,14 @@ fn find_cull_target(st: zombie_gate.core.GameState, observer: zombie_gate.civili
     target
 }
 
-fn execution_reach(person: zombie_gate.civilians.Civilian) -> f64 {
-    if person.weapon == zombie_gate.civilians.Weapon.None { CULL_UNARMED_REACH } else { person.weapon.reach() }
+fn execution_reach(person: Civilian) -> f64 {
+    if person.weapon == Weapon.None { CULL_UNARMED_REACH } else { person.weapon.reach() }
 }
 
 /// Walks up to a possibly infected neighbour and puts them down before they can turn.
-fn cull_infected(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, target: zombie_gate.civilians.CullTarget, delta: f64) -> zombie_gate.civilians.Civilian {
+fn cull_infected(mut this: Civilian, mut st: zombie_gate.core.GameState, target: CullTarget, delta: f64) -> Civilian {
     this.facing = zombie_gate.core.Heading.towards(this.position, target.position)
-    this.activity = zombie_gate.civilians.Activity.Fighting
+    this.activity = Activity.Fighting
     let reach = execution_reach(this)
     if this.position.within_distance(target.position, reach) {
         if !this.attack_cooldown.is_running() {
@@ -587,19 +587,19 @@ fn cull_infected(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.c
                 let other = st.civilians[i]
                 if other.id == target.target_id && other.is_present() && other.might_be_infected() {
                     let executed = other
-                    executed.condition = zombie_gate.civilians.Condition.Executed
+                    executed.condition = Condition.Executed
                     st.civilians[i] = executed
                 }
                 i += 1
             }
-            let cooldown = if this.weapon == zombie_gate.civilians.Weapon.None { CULL_UNARMED_COOLDOWN_SECONDS } else { this.weapon.cooldown() }
+            let cooldown = if this.weapon == Weapon.None { CULL_UNARMED_COOLDOWN_SECONDS } else { this.weapon.cooldown() }
             this.attack_cooldown = zombie_gate.core.Timer.starting(cooldown)
             zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target.target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, target.position.x, target.position.y)
             zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.VillagerCulled, this.id.to_i32(), target.target_id.to_i32(), 0, target.position.x, target.position.y, 0.0, 0.0)
         }
     } else {
         this.move_towards(target.position.x, target.position.y, WALK_SPEED * 2.0, delta)
-        if this.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+        if this.role == CivilianRole.CastleGuard {
             this = this.guard_clamp()
         }
     }
@@ -611,7 +611,7 @@ pub fn lookout_alert(st: zombie_gate.core.GameState) -> bool {
     let i = 0u64
     while i < st.civilians.len() {
         let lookout = st.civilians[i]
-        if lookout.is_healthy() && lookout.role == zombie_gate.civilians.CivilianRole.Lookout {
+        if lookout.is_healthy() && lookout.role == CivilianRole.Lookout {
             let j = 0u64
             while j < st.enemies.len() {
                 let enemy = st.enemies[j]
@@ -630,7 +630,7 @@ pub fn lookout_alert(st: zombie_gate.core.GameState) -> bool {
 
 /// One simulation step for a villager or guard. Condition timers (infection / corpse rise) come first,
 /// then a bite check, then the small behaviour routine for their role and nerve.
-pub fn Civilian.tick(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, delta: f64) -> zombie_gate.civilians.Civilian {
+pub fn Civilian.tick(mut this: Civilian, mut st: zombie_gate.core.GameState, delta: f64) -> Civilian {
     if this.is_turned() {
         return this
     }
@@ -652,7 +652,7 @@ pub fn Civilian.tick(mut this: zombie_gate.civilians.Civilian, mut st: zombie_ga
             return cull_infected(mut this, mut st, cull_target, delta)
         }
     }
-    if this.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+    if this.role == CivilianRole.CastleGuard {
         if this.traits.is_miedoso {
             this = guard_coward_update(mut this, mut st, threat, delta)
         } else {
@@ -675,10 +675,10 @@ pub fn Civilian.tick(mut this: zombie_gate.civilians.Civilian, mut st: zombie_ga
 }
 
 /// Builds a person with the given identity, role and shared spatial attributes.
-pub fn Civilian.new(id: u32, role: zombie_gate.civilians.CivilianRole, pose: zombie_gate.civilians.Pose, weapon: zombie_gate.civilians.Weapon, variant: i32, traits: zombie_gate.civilians.PersonTraits, home: i32, slot: i32, home_position: zombie_gate.core.Position, look_at: zombie_gate.core.Position) -> zombie_gate.civilians.Civilian {
-    let person = zombie_gate.civilians.Civilian {
+pub fn Civilian.new(id: u32, role: CivilianRole, pose: Pose, weapon: Weapon, variant: i32, traits: PersonTraits, home: i32, slot: i32, home_position: zombie_gate.core.Position, look_at: zombie_gate.core.Position) -> Civilian {
+    let person = Civilian {
         id: id,
-        condition: zombie_gate.civilians.Condition.Healthy,
+        condition: Condition.Healthy,
         home: home,
         slot: slot,
         role: role,
@@ -686,7 +686,7 @@ pub fn Civilian.new(id: u32, role: zombie_gate.civilians.CivilianRole, pose: zom
         weapon: weapon,
         traits: traits,
         variant: variant,
-        activity: zombie_gate.civilians.Activity.AtEase,
+        activity: Activity.AtEase,
         position: home_position,
         home_position: home_position,
         look_at: look_at,
@@ -702,7 +702,7 @@ pub fn Civilian.new(id: u32, role: zombie_gate.civilians.CivilianRole, pose: zom
 }
 
 impl zombie_gate.core.Autonomous for Civilian {
-    fn advance(mut this: zombie_gate.civilians.Civilian, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> zombie_gate.civilians.Civilian {
+    fn advance(mut this: Civilian, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Civilian {
         let _ = index
         this.tick(mut st, delta)
     }

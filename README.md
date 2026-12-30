@@ -218,11 +218,13 @@ horizon and change every restart.
 ### One type per file & dependency tracking
 
 Every domain type/object has its own file under its namespace folder. Blood 0.0.26 has no
-`import`/`use` keyword (the compiler rejects both), so every type reference is written fully
-qualified where it is used (`zombie_gate.core.Position`, `zombie_gate.towers.TowerKind`, …),
-including same-namespace siblings; cross-module calls are fully qualified too
-(`zombie_gate.dynamics.apply_damage(...)`). This makes the compiler's symbol dependency graph
-explicit and file-accurate. The compiler tracks
+`import`/`use` keyword (the compiler rejects both). Files in the same namespace/package folder
+resolve each other directly (`pub fn Bombard.stats(this: Bombard, level: i32) -> TowerStats`);
+references into another namespace are written fully qualified at the use site
+(`zombie_gate.core.Position`, `zombie_gate.dynamics.apply_damage(...)`). The compiler tracks
+these symbol references itself, so `blood test src/towers/kinds/storm_coil.blood` selects only the
+tests that reach it. Package-level `deps` are not used yet because `GameState` and the entity
+`tick` methods currently form a package cycle; breaking it needs a small port/context trait. The compiler tracks
 these symbol references to build the dependency graph, so targeted test runs are fast, e.g.
 `blood test src/towers/storm_coil.blood` picks only the tests that reach `StormCoil`.
 

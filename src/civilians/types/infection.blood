@@ -8,10 +8,10 @@ pub struct Infection {
     pub reanimation_timer: zombie_gate.core.Timer,
 }
 
-pub fn Infection.from_bite(infectivity: f64, luck_roll: f64) -> zombie_gate.civilians.Infection {
+pub fn Infection.from_bite(infectivity: f64, luck_roll: f64) -> Infection {
     let roll = 0.85 + luck_roll * 0.3
     let severity = zombie_gate.core.clamp_f64(infectivity * roll, 0.5, 3.0)
-    zombie_gate.civilians.Infection {
+    Infection {
         severity: severity,
         turn_timer: zombie_gate.core.Timer.starting(INFECTION_TURN_SECONDS / severity),
         reanimation_timer: zombie_gate.core.Timer.starting(REANIMATION_SECONDS / severity),

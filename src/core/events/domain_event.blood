@@ -4,11 +4,11 @@ namespace zombie_gate.core;
 /// Storing these (plus the seed / input log) lets the same story be replayed later.
 @derive(Copy)
 pub enum DomainEvent {
-    EnemyDefeated { kind_code: i32, position: zombie_gate.core.Position, reward_gold: i32, splits: bool },
-    WallDamaged { wall_segment: i32, wall_kind: i32, damage_tenths: i32, position: zombie_gate.core.Position },
-    WallBreached { wall_segment: i32, wall_kind: i32, position: zombie_gate.core.Position },
-    KeepStruck { enemy_kind: i32, damage: i32, position: zombie_gate.core.Position },
-    VillagerInfected { variant: i32, position: zombie_gate.core.Position, infectivity: f64 },
-    VillagerTurned { variant: i32, position: zombie_gate.core.Position },
+    EnemyDefeated { kind_code: i32, position: Position, reward_gold: i32, splits: bool },
+    WallDamaged { wall_segment: i32, wall_kind: i32, damage_tenths: i32, position: Position },
+    WallBreached { wall_segment: i32, wall_kind: i32, position: Position },
+    KeepStruck { enemy_kind: i32, damage: i32, position: Position },
+    VillagerInfected { variant: i32, position: Position, infectivity: f64 },
+    VillagerTurned { variant: i32, position: Position },
     WaveCleared { wave: i32 },
 }

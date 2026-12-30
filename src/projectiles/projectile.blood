@@ -3,53 +3,53 @@ namespace zombie_gate.projectiles;
 @derive(Copy)
 pub struct Projectile {
     pub life: zombie_gate.core.Life,
-    pub id: zombie_gate.projectiles.ProjectileId,
-    pub kind: zombie_gate.projectiles.ProjectileKind,
-    pub source_pad: zombie_gate.projectiles.PadReference,
-    pub path: zombie_gate.projectiles.ProjectilePath,
-    pub target: zombie_gate.projectiles.TargetEnemy,
-    pub motion: zombie_gate.projectiles.ProjectileMotion,
-    pub impact: zombie_gate.projectiles.ProjectileImpact,
+    pub id: ProjectileId,
+    pub kind: ProjectileKind,
+    pub source_pad: PadReference,
+    pub path: ProjectilePath,
+    pub target: TargetEnemy,
+    pub motion: ProjectileMotion,
+    pub impact: ProjectileImpact,
 }
 
-fn projectile_shell(id: u32, source_pad: i32, kind: zombie_gate.projectiles.ProjectileKind, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats, flight: zombie_gate.core.Timer, arc_height: f64, damage: f64, splash_radius: f64, slow_duration: f64, slow_factor: f64) -> zombie_gate.projectiles.Projectile {
-    zombie_gate.projectiles.Projectile {
+fn projectile_shell(id: u32, source_pad: i32, kind: ProjectileKind, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats, flight: zombie_gate.core.Timer, arc_height: f64, damage: f64, splash_radius: f64, slow_duration: f64, slow_factor: f64) -> Projectile {
+    Projectile {
         life: zombie_gate.core.Life.Alive,
-        id: zombie_gate.projectiles.ProjectileId { value: id },
+        id: ProjectileId { value: id },
         kind: kind,
-        source_pad: zombie_gate.projectiles.PadReference { index: source_pad },
-        path: zombie_gate.projectiles.ProjectilePath { origin: muzzle, destination: target.position, current: muzzle, height: 0.0, arc_height: arc_height },
-        target: zombie_gate.projectiles.TargetEnemy { enemy_id: target.id },
-        motion: zombie_gate.projectiles.ProjectileMotion { speed: stats.projectile_speed, flight: flight },
-        impact: zombie_gate.projectiles.ProjectileImpact {
+        source_pad: PadReference { index: source_pad },
+        path: ProjectilePath { origin: muzzle, destination: target.position, current: muzzle, height: 0.0, arc_height: arc_height },
+        target: TargetEnemy { enemy_id: target.id },
+        motion: ProjectileMotion { speed: stats.projectile_speed, flight: flight },
+        impact: ProjectileImpact {
             damage: damage,
             splash_radius: splash_radius,
-            slowdown: zombie_gate.projectiles.SlowEffect { duration: slow_duration, factor: slow_factor },
+            slowdown: SlowEffect { duration: slow_duration, factor: slow_factor },
         },
     }
 }
 
-pub fn Projectile.bolt(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> zombie_gate.projectiles.Projectile {
-    projectile_shell(id, source_pad, zombie_gate.projectiles.ProjectileKind.Bolt, muzzle, target, stats, zombie_gate.core.Timer.finished(), 0.0, stats.damage, stats.splash_radius, 0.0, 1.0)
+pub fn Projectile.bolt(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> Projectile {
+    projectile_shell(id, source_pad, ProjectileKind.Bolt, muzzle, target, stats, zombie_gate.core.Timer.finished(), 0.0, stats.damage, stats.splash_radius, 0.0, 1.0)
 }
 
-pub fn Projectile.frost_shard(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> zombie_gate.projectiles.Projectile {
-    projectile_shell(id, source_pad, zombie_gate.projectiles.ProjectileKind.FrostShard, muzzle, target, stats, zombie_gate.core.Timer.finished(), 0.0, stats.damage, stats.splash_radius, stats.slow_duration, stats.slow_factor)
+pub fn Projectile.frost_shard(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> Projectile {
+    projectile_shell(id, source_pad, ProjectileKind.FrostShard, muzzle, target, stats, zombie_gate.core.Timer.finished(), 0.0, stats.damage, stats.splash_radius, stats.slow_duration, stats.slow_factor)
 }
 
-pub fn Projectile.mortar(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> zombie_gate.projectiles.Projectile {
+pub fn Projectile.mortar(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: zombie_gate.towers.TowerStats) -> Projectile {
     let distance = muzzle.distance_to(target.position)
     let duration = zombie_gate.core.clamp_f64(distance / stats.projectile_speed + 0.35, 0.45, 1.5)
     let arc_height = 70.0 + distance * 0.12
-    projectile_shell(id, source_pad, zombie_gate.projectiles.ProjectileKind.Mortar, muzzle, target, stats, zombie_gate.core.Timer.starting(duration), arc_height, stats.damage, stats.splash_radius, 0.0, 1.0)
+    projectile_shell(id, source_pad, ProjectileKind.Mortar, muzzle, target, stats, zombie_gate.core.Timer.starting(duration), arc_height, stats.damage, stats.splash_radius, 0.0, 1.0)
 }
 
-pub fn Projectile.is_flying(this: zombie_gate.projectiles.Projectile) -> bool {
+pub fn Projectile.is_flying(this: Projectile) -> bool {
     this.life == zombie_gate.core.Life.Alive
 }
 
 /// One simulation step for a projectile: flies toward its target and resolves the hit on arrival.
-pub fn Projectile.tick(mut this: zombie_gate.projectiles.Projectile, mut st: zombie_gate.core.GameState, delta: f64) -> zombie_gate.projectiles.Projectile {
+pub fn Projectile.tick(mut this: Projectile, mut st: zombie_gate.core.GameState, delta: f64) -> Projectile {
     if !this.is_flying() {
         return this
     }
@@ -92,7 +92,7 @@ pub fn Projectile.tick(mut this: zombie_gate.projectiles.Projectile, mut st: zom
                 this.path.current = destination
                 this.path.height = 0.0
                 this.life = zombie_gate.core.Life.Dead
-                if this.kind == zombie_gate.projectiles.ProjectileKind.FrostShard {
+                if this.kind == ProjectileKind.FrostShard {
                     zombie_gate.dynamics.aoe_frost(mut st, destination.x, destination.y, this.impact.splash_radius, this.impact.damage, this.impact.slowdown.duration, this.impact.slowdown.factor)
                     zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.FrostBurst, std.f64.round(this.impact.splash_radius).to_i32(), 0, 0, destination.x, destination.y, 0.0, 0.0)
                 } else if target_index >= 0 {
@@ -109,7 +109,7 @@ pub fn Projectile.tick(mut this: zombie_gate.projectiles.Projectile, mut st: zom
 }
 
 impl zombie_gate.core.Autonomous for Projectile {
-    fn advance(mut this: zombie_gate.projectiles.Projectile, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> zombie_gate.projectiles.Projectile {
+    fn advance(mut this: Projectile, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Projectile {
         let _ = index
         this.tick(mut st, delta)
     }
@@ -122,14 +122,14 @@ pub enum ProjectileKind {
     Mortar,
     FrostShard,
 }
-pub fn ProjectileKind.code(this: zombie_gate.projectiles.ProjectileKind) -> i32 {
+pub fn ProjectileKind.code(this: ProjectileKind) -> i32 {
     match this {
         .Bolt => 0,
         .Mortar => 1,
         .FrostShard => 2,
     }
 }
-pub fn ProjectileKind.from_code(code: i32) -> zombie_gate.projectiles.ProjectileKind {
+pub fn ProjectileKind.from_code(code: i32) -> ProjectileKind {
     match code {
         1 => .Mortar,
         2 => .FrostShard,

@@ -9,7 +9,7 @@ pub enum CivilianRole {
     CastleGuard,
 }
 
-pub fn CivilianRole.code(this: zombie_gate.civilians.CivilianRole) -> i32 {
+pub fn CivilianRole.code(this: CivilianRole) -> i32 {
     match this {
         .Camper => 0,
         .Lookout => 1,

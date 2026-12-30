@@ -15,23 +15,23 @@ pub enum EnemyMission {
     AttackingKeep,
 }
 
-pub fn EnemyMission.is_hunting(this: zombie_gate.enemies.EnemyMission) -> bool {
+pub fn EnemyMission.is_hunting(this: EnemyMission) -> bool {
     this is .HuntPrey
 }
 
-pub fn EnemyMission.is_attacking(this: zombie_gate.enemies.EnemyMission) -> bool {
+pub fn EnemyMission.is_attacking(this: EnemyMission) -> bool {
     this is .AttackingWall || this is .AttackingKeep
 }
 
-pub fn EnemyMission.is_inside_walls(this: zombie_gate.enemies.EnemyMission) -> bool {
+pub fn EnemyMission.is_inside_walls(this: EnemyMission) -> bool {
     this is .EnterBreach || this is .AssaultKeep || this is .AttackingKeep
 }
 
-pub fn EnemyMission.is_seeking_breach(this: zombie_gate.enemies.EnemyMission) -> bool {
+pub fn EnemyMission.is_seeking_breach(this: EnemyMission) -> bool {
     this is .EnterBreach
 }
 
-pub fn EnemyMission.attacked_segment(this: zombie_gate.enemies.EnemyMission) -> i32 {
+pub fn EnemyMission.attacked_segment(this: EnemyMission) -> i32 {
     match this {
         .AttackingWall { wall_segment } => wall_segment,
         .EnterBreach { destination: _, wall_segment } => wall_segment,

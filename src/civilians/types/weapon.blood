@@ -8,7 +8,7 @@ pub enum Weapon {
     Spear,
 }
 
-pub fn Weapon.code(this: zombie_gate.civilians.Weapon) -> i32 {
+pub fn Weapon.code(this: Weapon) -> i32 {
     match this {
         .None => 0,
         .Club => 1,
@@ -17,7 +17,7 @@ pub fn Weapon.code(this: zombie_gate.civilians.Weapon) -> i32 {
     }
 }
 
-pub fn Weapon.reach(this: zombie_gate.civilians.Weapon) -> f64 {
+pub fn Weapon.reach(this: Weapon) -> f64 {
     match this {
         .Spear => 34.0,
         .Staff => 30.0,
@@ -26,7 +26,7 @@ pub fn Weapon.reach(this: zombie_gate.civilians.Weapon) -> f64 {
     }
 }
 
-pub fn Weapon.damage(this: zombie_gate.civilians.Weapon) -> f64 {
+pub fn Weapon.damage(this: Weapon) -> f64 {
     match this {
         .Spear => 22.0,
         .Staff => 16.0,
@@ -35,7 +35,7 @@ pub fn Weapon.damage(this: zombie_gate.civilians.Weapon) -> f64 {
     }
 }
 
-pub fn Weapon.cooldown(this: zombie_gate.civilians.Weapon) -> f64 {
+pub fn Weapon.cooldown(this: Weapon) -> f64 {
     match this {
         .Spear => 1.35,
         .Staff => 1.2,

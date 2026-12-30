@@ -6,10 +6,10 @@ pub struct GameState {
     pub seed: u64,
     pub elapsed_ms: u32,
     pub accumulated_us: u64,
-    pub phase: zombie_gate.core.GamePhase,
+    pub phase: GamePhase,
     pub wave: i32,
     pub gold: i32,
-    pub keep_health: zombie_gate.core.Health,
+    pub keep_health: Health,
     pub kills: u32,
     pub score: u32,
     pub sequence_number: u32,
@@ -18,21 +18,21 @@ pub struct GameState {
     pub civilians: Vec<zombie_gate.civilians.Civilian>,
     pub wall_segments: Vec<zombie_gate.walls.WallSegment>,
     pub projectiles: Vec<zombie_gate.projectiles.Projectile>,
-    pub events: Vec<zombie_gate.core.Event>,
+    pub events: Vec<Event>,
     pub spawn_queue: Vec<zombie_gate.enemies.EnemyKind>,
     pub spawn_delays: Vec<f64>,
     pub spawn_index: u64,
-    pub spawn_timer: zombie_gate.core.Timer,
+    pub spawn_timer: Timer,
     pub next_enemy_id: u32,
     pub next_civilian_id: u32,
     pub next_projectile_id: u32,
     pub boss_spawned: bool,
     pub tick_count: u64,
-    pub pending_events: Vec<zombie_gate.core.DomainEvent>,
-    pub command_log: Vec<zombie_gate.core.LoggedCommand>,
+    pub pending_events: Vec<DomainEvent>,
+    pub command_log: Vec<LoggedCommand>,
 }
 
 /// Publishes a domain fact for this tick's dispatcher.
-pub fn publish(mut st: zombie_gate.core.GameState, event: zombie_gate.core.DomainEvent) {
+pub fn publish(mut st: GameState, event: DomainEvent) {
     st.pending_events.push(event)
 }
