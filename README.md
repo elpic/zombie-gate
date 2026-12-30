@@ -144,7 +144,13 @@ src/enemies/enemy_kind.blood   namespace zombie_gate.enemies: EnemyKind, Gait, E
 src/enemies/enemy_mission.blood namespace zombie_gate.enemies: EnemyMission
 src/enemies/enemy_attributes.blood namespace zombie_gate.enemies: Movement, EnemyAttack, Armor, Bounty, EnemyStatus
 src/enemies/enemy.blood        namespace zombie_gate.enemies: Enemy entity (spawn, tick, apply_hit/slow, Autonomous)
-src/towers/tower_models.blood  namespace zombie_gate.towers: TowerKind, TowerStats, TowerBlueprint, TowerModel + Watchtower/Bombard/FrostSpire/StormCoil models
+src/towers/tower_kind.blood    namespace zombie_gate.towers: TowerKind wire codes
+src/towers/tower_stats.blood   namespace zombie_gate.towers: TowerStats, TowerBlueprint
+src/towers/tower_model.blood   namespace zombie_gate.towers: TowerModel trait, empty_blueprint, tower_from_model
+src/towers/watchtower.blood    namespace zombie_gate.towers: Watchtower model (cost, upgrades, stats, TowerModel impl)
+src/towers/bombard.blood       namespace zombie_gate.towers: Bombard model
+src/towers/frost_spire.blood   namespace zombie_gate.towers: Frost Spire model
+src/towers/storm_coil.blood    namespace zombie_gate.towers: Storm Coil model
 src/towers/tower.blood         namespace zombie_gate.towers: Tower entity, targeting, shots, Autonomous
 src/towers/projectile.blood    namespace zombie_gate.towers: Projectile entity with typed ProjectileId/Path/Motion/Impact/SlowEffect attributes
 src/civilians/civilian_types.blood namespace zombie_gate.civilians: Role, Pose, Weapon, Activity, Infection, Condition, Threat, PersonTraits, CullTarget

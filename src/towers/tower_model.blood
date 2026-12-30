@@ -1,0 +1,25 @@
+/// TowerModel trait and factories that build a Tower from any model implementation.
+namespace zombie_gate.towers;
+
+pub trait TowerModel {
+    fn blueprint(this: Self) -> TowerBlueprint
+}
+
+pub fn empty_blueprint() -> TowerBlueprint {
+    let zero = TowerStats.none()
+    TowerBlueprint { kind: TowerKind.Empty, base_cost: 0, upgrade_costs: [0, 0], level_stats: [zero, zero, zero] }
+}
+
+pub fn tower_from_model<M: TowerModel>(model: M, gold_spent: i32, at: zombie_gate.core.Position) -> Tower {
+    let blueprint = model.blueprint()
+    Tower {
+        kind: blueprint.kind,
+        level: 1,
+        blueprint: blueprint,
+        position: at,
+        cooldown: zombie_gate.core.Timer.starting(0.2),
+        facing: zombie_gate.core.Heading { radians: -1.5707963 },
+        recoil: 0.0,
+        invested_gold: gold_spent,
+    }
+}

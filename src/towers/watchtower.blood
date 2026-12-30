@@ -1,0 +1,21 @@
+/// Watchtower (Ranger): fast single-target bolts.
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct Watchtower {}
+
+pub fn Watchtower.cost(this: Watchtower) -> i32 { 70 }
+pub fn Watchtower.upgrade_cost(this: Watchtower, level: i32) -> i32 { if level == 1 { 60 } else { 95 } }
+pub fn Watchtower.stats(this: Watchtower, level: i32) -> TowerStats {
+    let lv = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    let damage = 15.0 * (1.0 + if lv == 2 { 0.55 } else if lv >= 3 { 0.55 + 0.55 * 1.55 } else { 0.0 })
+    let range = 155.0 * (1.0 + 0.08 * extra)
+    let cooldown = 0.62 * (1.0 - 0.10 * extra)
+    TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 620.0 }
+}
+impl zombie_gate.towers.TowerModel for Watchtower {
+    fn blueprint(this: Watchtower) -> TowerBlueprint {
+        TowerBlueprint { kind: TowerKind.Watchtower, base_cost: this.cost(), upgrade_costs: [this.upgrade_cost(1), this.upgrade_cost(2)], level_stats: [this.stats(1), this.stats(2), this.stats(3)] }
+    }
+}

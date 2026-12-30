@@ -1,0 +1,29 @@
+/// Tower stats and blueprint value types owned by each tower kind.
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct TowerStats {
+    pub damage: f64,
+    pub range: f64,
+    pub cooldown: f64,
+    pub splash_radius: f64,
+    pub slow_duration: f64,
+    pub slow_factor: f64,
+    pub chain_count: i32,
+    pub projectile_kind: i32,
+    pub projectile_speed: f64,
+}
+
+pub fn TowerStats.none() -> TowerStats {
+    TowerStats { damage: 0.0, range: 0.0, cooldown: 1.0, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 0.0 }
+}
+
+/// Everything a tower needs to know about its own kind: cost, upgrade prices and per-level stats.
+@derive(Copy)
+pub struct TowerBlueprint {
+    pub kind: TowerKind,
+    pub base_cost: i32,
+    pub upgrade_costs: [i32; 2],
+    pub level_stats: [TowerStats; 3],
+}
+

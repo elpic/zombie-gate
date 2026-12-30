@@ -1,0 +1,32 @@
+/// TowerKind: which kind of tower sits on a pad (wire codes for the snapshot/adapter).
+namespace zombie_gate.towers;
+
+@derive(Copy, Eq)
+pub enum TowerKind {
+    Empty,
+    Watchtower,
+    Bombard,
+    FrostSpire,
+    StormCoil,
+}
+
+pub fn TowerKind.code(this: TowerKind) -> i32 {
+    match this {
+        .Empty => 0,
+        .Watchtower => 1,
+        .Bombard => 2,
+        .FrostSpire => 3,
+        .StormCoil => 4,
+    }
+}
+
+pub fn TowerKind.from_code(code: i32) -> TowerKind {
+    match code {
+        1 => .Watchtower,
+        2 => .Bombard,
+        3 => .FrostSpire,
+        4 => .StormCoil,
+        _ => .Empty,
+    }
+}
+
