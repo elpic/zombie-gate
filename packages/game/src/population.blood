@@ -204,6 +204,65 @@ fn compact_civilians(mut st: GameState) {
 }
 
 /// Advance every villager and guard one step, then drop turned records when the list grows.
+/// Keeps living people from stacking on one another (fleeing/huddling/returning crowds).
+fn relax_civilian_crowding(mut st: GameState) {
+    let sep = zombie_gate.core.SEPARATION_RADIUS
+    let sep_squared = sep * sep
+    let count = st.civilians.len()
+    let i = 0u64
+    while i < count {
+        let a = st.civilians[i]
+        if a.is_alive() {
+            let j = i + 1u64
+            while j < count {
+                let b = st.civilians[j]
+                if b.is_alive() {
+                    let dx = a.position.x - b.position.x
+                    let dy = a.position.y - b.position.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < sep_squared {
+                        let d = std.f64.sqrt(d2)
+                        let fallback = a.id.to_f64() * 2.399 + b.id.to_f64() * 1.713
+                        let nx = if d > 0.001 { dx / d } else { std.f64.cos(fallback) }
+                        let ny = if d > 0.001 { dy / d } else { std.f64.sin(fallback) }
+                        let push = (sep - d) * 0.5
+                        a.position.x += nx * push
+                        a.position.y += ny * push
+                        b.position.x -= nx * push
+                        b.position.y -= ny * push
+                        st.civilians[j] = b
+                    }
+                }
+                j += 1u64
+            }
+            st.civilians[i] = a
+        }
+        i += 1u64
+    }
+    // re-apply role / map bounds after the resolution pass
+    let k = 0u64
+    while k < count {
+        let person = st.civilians[k]
+        if person.is_alive() {
+            if person.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+                person = person.guard_clamp()
+            } else {
+                person.position.x = zombie_gate.core.clamp_f64(person.position.x, 30.0, 1250.0)
+                person.position.y = zombie_gate.core.clamp_f64(person.position.y, 30.0, 690.0)
+                let cdx = person.position.x - zombie_gate.core.CASTLE_X
+                let cdy = person.position.y - zombie_gate.core.CASTLE_Y
+                let cd = std.f64.hypot(cdx, cdy)
+                if cd > 0.001 && cd < 222.0 {
+                    person.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 222.0
+                    person.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 222.0
+                }
+            }
+            st.civilians[k] = person
+        }
+        k += 1u64
+    }
+}
+
 pub fn update_civilians(mut st: GameState, delta: f64) {
     let i = 0u64
     while i < st.civilians.len() {
@@ -213,6 +272,7 @@ pub fn update_civilians(mut st: GameState, delta: f64) {
         }
         i += 1
     }
+    relax_civilian_crowding(mut st)
     compact_civilians(mut st)
 }
 

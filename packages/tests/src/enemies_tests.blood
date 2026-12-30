@@ -219,3 +219,20 @@ test "zombies face the direction they walk" {
         i += 1
     }
 }
+
+test "crowded zombies spread out instead of stacking" {
+    let st = zombie_gate.game.new_state(41u64)
+    st.civilians.clear()
+    st.phase = zombie_gate.core.GamePhase.WaveInProgress
+    let a = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 500.0, 350.0, 1.0, 1.0)
+    let b = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 500.0, 350.0, 1.0, 1.0)
+    assert a != 0u32 && b != 0u32
+    let t = 0u64
+    while t < 6u64 {
+        zombie_gate.game.tick(mut st, 0.05)
+        t += 1
+    }
+    let e0 = st.enemies[0]
+    let e1 = st.enemies[1]
+    assert std.f64.hypot(e0.position.x - e1.position.x, e0.position.y - e1.position.y) > 10.0
+}

@@ -38,12 +38,76 @@ fn update_towers(mut st: GameState, delta: f64) {
     }
 }
 
+/// Pushes overlapping zombies apart so crowds never stack on one spot, then re-seats any
+/// attackers back onto the wall face / keep ring they are chewing.
+fn relax_enemy_crowding(mut st: GameState) {
+    let sep = zombie_gate.core.SEPARATION_RADIUS
+    let sep_squared = sep * sep
+    let count = st.enemies.len()
+    let i = 0u64
+    while i < count {
+        let a = st.enemies[i]
+        if a.is_alive() {
+            let j = i + 1u64
+            while j < count {
+                let b = st.enemies[j]
+                if b.is_alive() {
+                    let dx = a.position.x - b.position.x
+                    let dy = a.position.y - b.position.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < sep_squared {
+                        let d = std.f64.sqrt(d2)
+                        let fallback = a.id.to_f64() * 2.399 + b.id.to_f64() * 1.713
+                        let nx = if d > 0.001 { dx / d } else { std.f64.cos(fallback) }
+                        let ny = if d > 0.001 { dy / d } else { std.f64.sin(fallback) }
+                        let push = (sep - d) * 0.5
+                        a.position.x += nx * push
+                        a.position.y += ny * push
+                        b.position.x -= nx * push
+                        b.position.y -= ny * push
+                        st.enemies[j] = b
+                    }
+                }
+                j += 1u64
+            }
+            st.enemies[i] = a
+        }
+        i += 1u64
+    }
+    let k = 0u64
+    while k < count {
+        let enemy = st.enemies[k]
+        if enemy.is_alive() && enemy.is_attacking() {
+            let dx = enemy.position.x - zombie_gate.core.CASTLE_X
+            let dy = enemy.position.y - zombie_gate.core.CASTLE_Y
+            let radius = std.f64.hypot(dx, dy)
+            if radius > 0.001 {
+                let angle = std.f64.atan2(dy, dx)
+                let seated = if enemy.mission is .AttackingWall {
+                    zombie_gate.walls.wall_contact_radius(angle)
+                } else if radius > zombie_gate.walls.KEEP_RADIUS - 0.5 {
+                    zombie_gate.walls.KEEP_RADIUS - 0.5
+                } else {
+                    radius
+                }
+                enemy.position.x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * seated
+                enemy.position.y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * seated
+                st.enemies[k] = enemy
+            }
+        }
+        k += 1u64
+    }
+}
+
 fn update_enemies(mut st: GameState, delta: f64) {
     let i = 0u64
     while i < st.enemies.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let enemy = st.enemies[i]
         st.enemies[i] = Autonomous.advance(mut enemy, mut st, i, delta)
         i += 1
+    }
+    if st.phase != zombie_gate.core.GamePhase.Defeat {
+        relax_enemy_crowding(mut st)
     }
 }
 

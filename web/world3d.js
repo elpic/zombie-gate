@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES } from './config.js?v=2';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES } from './config.js?v=3';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
 export const wx = (x) => (x - CASTLE.x) * S;
@@ -820,7 +820,7 @@ function ridgedNoise(x, y, seed) {
 }
 
 function makeRidgeGeometry(rng, opts) {
-  const { width, depth, height, seed } = opts;
+  const { width, depth, height, seed, openings = [] } = opts;
   const segX = Math.max(26, Math.round(width / 3.2));
   const segZ = Math.max(18, Math.round(depth / 3.2));
   const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
@@ -887,7 +887,32 @@ function makeRidgeGeometry(rng, opts) {
     colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
+  // carve cave mouths where the heightfield surface dips into a cave's tunnel void
+  if (openings.length > 0 && geo.index) {
+    const src = geo.index.array;
+    const kept = [];
+    for (let t = 0; t < src.length; t += 3) {
+      const ia = src[t], ib = src[t + 1], ic = src[t + 2];
+      const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+      const cy = (pos.getY(ia) + pos.getY(ib) + pos.getY(ic)) / 3;
+      const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
+      let remove = false;
+      for (const o of openings) {
+        const dx = cx - o.x, dz = cz - o.z;
+        const lx = dx * Math.cos(o.rot) - dz * Math.sin(o.rot);
+        const lz = dx * Math.sin(o.rot) + dz * Math.cos(o.rot);
+        if (Math.abs(lx) < o.halfW && lz > -o.depth && lz < 1.4 && cy < o.height * 0.98) {
+          remove = true;
+          break;
+        }
+      }
+      if (!remove) kept.push(ia, ib, ic);
+    }
+    geo.setIndex(kept);
+  } else {
+    geo.computeVertexNormals();
+  }
+  if (openings.length > 0 && geo.index) geo.computeVertexNormals();
   return geo;
 }
 
@@ -906,22 +931,51 @@ function makePickaxe(mats, lean = 0.2, flip = 1) {
   return g;
 }
 
-function makeCaveSite(mats, cave, rng) {
+function paintRockGeometry(geo, seed) {
+  const pos = geo.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const colBase = new THREE.Color(0x232528), colMid = new THREE.Color(0x414347), colLight = new THREE.Color(0x74736d);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const n1 = fbm2(x * 0.33 + seed * 0.17, y * 0.31 + z * 0.22, seed + 3);
+    const n2 = fbm2(x * 0.62 + 3.1, y * 0.48 + z * 0.41, seed + 11);
+    tmp.copy(colBase).lerp(colMid, Math.min(1, 0.28 + n1 * 0.72));
+    tmp.lerp(colLight, Math.max(0, n2 - 0.48) * 0.8);
+    cols[i * 3] = tmp.r; cols[i * 3 + 1] = tmp.g; cols[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
+function makeCaveSite(mats, cave, rng, rockMat) {
   const g = new THREE.Group();
   g.position.set(cave.x, 0, cave.z);
   g.rotation.y = cave.rot || 0;
   const W = cave.width, H = cave.height, D = cave.depth;
   const halfW = W * 0.5;
-  const stoneMat = mats.grunge(0x4a4034, { roughness: 0.95 });
-  const stoneDark = mats.grunge(0x2d2924, { roughness: 0.98 });
-  const caveWallMat = mats.solid(0x121418, { roughness: 0.98 });
   const dirtMat = mats.solid(0x2c2721, { roughness: 1.0 });
   const blackMat = new THREE.MeshBasicMaterial({ color: 0x010203, fog: false });
+  const caveWallMat = mats.solid(0x121418, { roughness: 0.98 });
+  const rockAt = (r, x, y, z, seed) => {
+    const geo = paintRockGeometry(new THREE.DodecahedronGeometry(r, 0), seed);
+    return mesh(geo, rockMat, x, y, z, false, true);
+  };
 
-  // worn dirt apron + tunnel floor
-  const apron = mesh(new THREE.CircleGeometry(W * 0.82, 24), dirtMat, 0, 0.028, 2.4, false, true);
+  // worn, irregular dirt apron + dark tunnel floor
+  const apronGeo = new THREE.CircleGeometry(W * 0.78, 26);
+  const ap = apronGeo.attributes.position;
+  for (let i = 0; i < ap.count; i++) {
+    const ax = ap.getX(i), ay = ap.getY(i);
+    const ang = Math.atan2(ay, ax);
+    const k = 1 + 0.20 * Math.sin(ang * 3 + 0.7) + 0.11 * Math.sin(ang * 5 + 2.1);
+    ap.setXY(i, ax * k, ay * k);
+  }
+  apronGeo.computeVertexNormals();
+  const apron = mesh(apronGeo, dirtMat, 0, 0.028, 2.2, false, true);
   apron.rotation.x = -Math.PI / 2;
-  apron.scale.set(1.2, 0.82, 1);
+  apron.rotation.z = 0.35;
+  apron.scale.set(1.22, 0.82, 1);
   g.add(apron);
   const tunnelFloorMat = new THREE.MeshBasicMaterial({ color: 0x080a0d, fog: true });
   const floor = mesh(new THREE.PlaneGeometry(W * 0.86, D + 0.4), tunnelFloorMat, 0, 0.038, -D * 0.5 - 0.2, false, false);
@@ -973,49 +1027,33 @@ function makeCaveSite(mats, cave, rng) {
   for (let i = 0; i < archN; i++) {
     const t = i / (archN - 1);
     const a = Math.PI * (0.04 + 0.92 * t);
-    const rx = halfW + 0.9;
-    const ry = H * 0.86;
+    const rx = halfW + 1.0;
+    const ry = H * 0.88;
     const bx = Math.cos(a) * rx;
     const by = Math.sin(a) * ry + 0.7;
-    const r = 1.25 + Math.sin(a) * 0.72 + rng() * 0.55;
-    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? stoneMat : stoneDark,
-      bx, by, 0.45 + rng() * 0.8, false, true);
-    rock.scale.set(1.05 + rng() * 0.35, 0.92 + rng() * 0.42, 0.82 + rng() * 0.35);
-    rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-    g.add(rock);
-  }
-  // overhanging rock cap and flanking shoulder boulders
-  for (let i = 0; i < 16; i++) {
-    const top = i < 7;
-    const side = i % 2 ? 1 : -1;
-    const bx = top ? (rng() - 0.5) * W * 0.95 : side * (halfW + 2.0 + rng() * 3.4);
-    const by = top ? H + 2.4 + rng() * 3.2 : 1.0 + rng() * H * 0.9;
-    const bz = -(0.4 + rng() * 2.4);
-    const r = 1.7 + rng() * 1.75;
-    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark, bx, by, bz, false, true);
-    rock.scale.set(1.1 + rng() * 0.45, 0.9 + rng() * 0.45, 0.9 + rng() * 0.4);
+    const r = 1.35 + Math.sin(a) * 0.8 + rng() * 0.6;
+    const rock = rockAt(r, bx, by, 0.5 + rng() * 0.9, 100 + i * 7);
+    rock.scale.set(1.05 + rng() * 0.35, 0.92 + rng() * 0.42, 0.85 + rng() * 0.35);
     rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
     g.add(rock);
   }
   // rock brow overhanging the top lip of the mouth
-  for (let i = -2; i <= 2; i++) {
-    const r = 2.0 + rng() * 1.2;
-    const brow = mesh(new THREE.DodecahedronGeometry(r, 0), i % 2 ? stoneMat : stoneDark,
-      i * (halfW * 0.36) + (rng() - 0.5) * 1.2, H + 1.55 + rng() * 0.8, 0.55 + rng() * 0.7, false, true);
-    brow.scale.set(1.3 + rng() * 0.35, 0.72 + rng() * 0.25, 1.2 + rng() * 0.4);
-    brow.rotation.set(rng() * 1.2, rng() * 2, rng() * 0.5);
+  for (let i = -1; i <= 1; i++) {
+    const r = 1.9 + rng() * 0.9;
+    const brow = rockAt(r, i * (halfW * 0.52) + (rng() - 0.5) * 1.5, H + 1.35 + rng() * 0.6, 0.75 + rng() * 0.7, 300 + i * 13);
+    brow.scale.set(1.4 + rng() * 0.35, 0.68 + rng() * 0.22, 1.25 + rng() * 0.35);
+    brow.rotation.set(rng() * 1.1, rng() * 2, rng() * 0.4);
     g.add(brow);
   }
-  // rough rock overburden hides the tunnel roof and ties the cave into the mountain behind
-  for (let i = 0; i < 34; i++) {
-    const over = i < 14;
+  // a few crag boulders softening the mouth shoulders
+  for (let i = 0; i < 8; i++) {
     const side = i % 2 ? 1 : -1;
-    const bx = over ? (rng() - 0.5) * W * 1.5 : side * (halfW + 4.2 + rng() * 4.4);
-    const by = over ? H + 4.2 + rng() * 6.5 : 1.0 + rng() * (H * 1.35);
-    const bz = over ? -2.2 - rng() * (D * 0.42) : 0.4 - rng() * (D * 0.60);
-    const r = over ? 2.1 + rng() * 2.3 : 1.9 + rng() * 2.0;
-    const rock = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark, bx, by, bz, false, true);
-    rock.scale.set(1.05 + rng() * 0.45, 0.9 + rng() * 0.45, 0.9 + rng() * 0.45);
+    const bx = side * (halfW + 2.6 + rng() * 4.0);
+    const by = 1.2 + rng() * H * 0.95;
+    const bz = -0.4 - rng() * Math.min(D * 0.45, 4.0);
+    const r = 1.7 + rng() * 1.8;
+    const rock = rockAt(r, bx, by, bz, 500 + i * 11);
+    rock.scale.set(1.1 + rng() * 0.45, 0.88 + rng() * 0.4, 0.95 + rng() * 0.4);
     rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
     g.add(rock);
   }
@@ -1064,8 +1102,7 @@ function makeCaveSite(mats, cave, rng) {
   for (let i = 0; i < 10; i++) {
     const side = rng() < 0.5 ? -1 : 1;
     const r = 0.35 + rng() * 0.65;
-    const rb = mesh(new THREE.DodecahedronGeometry(r, 0), rng() < 0.5 ? stoneMat : stoneDark,
-      side * (halfW - 0.3 + rng() * 2.8), r * 0.5, 2.2 + rng() * 4.2, false, true);
+    const rb = rockAt(r, side * (halfW - 0.3 + rng() * 2.8), r * 0.5, 2.2 + rng() * 4.2, 800 + i * 5);
     rb.rotation.set(rng() * 3, rng() * 3, rng() * 3);
     g.add(rb);
   }
@@ -1074,7 +1111,6 @@ function makeCaveSite(mats, cave, rng) {
     m.position.set((rng() < 0.5 ? -1 : 1) * (halfW - 1.8), 0.05, -2.4 - rng() * (D * 0.45));
     g.add(m);
   }
-  // a few stalactites hanging from the ceiling inside
   for (let i = 0; i < 5; i++) {
     const st = mesh(new THREE.ConeGeometry(0.32 + rng() * 0.35, 1.5 + rng() * 1.8, 5), caveWallMat,
       (rng() - 0.5) * W * 0.5, H - 0.4, -2.5 - rng() * (D * 0.55), false, true);
@@ -1089,10 +1125,10 @@ export function buildMountains(mats, seed) {
   const root = new THREE.Group();
   const rockMat = mats.grunge(0xffffff, { vertexColors: true, roughness: 0.96, metalness: 0.0, flatShading: false, normalScale: new THREE.Vector2(1.3, 1.3) });
   const ranges = [
-    // north massif behind the valley (front feet stay north of the cave tunnels)
-    { x: -118, z: -154, w: 150, d: 100, h: 62 },
-    { x: 0, z: -160, w: 172, d: 106, h: 76 },
-    { x: 120, z: -154, w: 150, d: 100, h: 64 },
+    // north massif: foot runs right up to the cave mouths so they sit in the cliffs
+    { x: -118, z: -146, w: 150, d: 100, h: 62 },
+    { x: 0, z: -145, w: 172, d: 106, h: 76 },
+    { x: 120, z: -139, w: 150, d: 100, h: 64 },
     { x: -208, z: -122, w: 124, d: 100, h: 66 },
     { x: 218, z: -124, w: 124, d: 100, h: 68 },
     // distant silhouettes
@@ -1102,11 +1138,18 @@ export function buildMountains(mats, seed) {
     { x: -232, z: -58, w: 104, d: 120, h: 50 },
     { x: 238, z: -56, w: 104, d: 120, h: 52 },
     // south-west outcrop holding the camp cave
-    { x: -225, z: 56, w: 110, d: 50, h: 36 },
+    { x: -205, z: 54, w: 110, d: 46, h: 52 },
+    // spurs rising immediately behind the north caves so the mouths sit in the cliffs
+    { x: -52, z: -127, w: 58, d: 45, h: 48 },
+    { x: 64, z: -128, w: 54, d: 44, h: 46 },
   ];
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i];
-    const geo = makeRidgeGeometry(rng, { width: r.w, depth: r.d, height: r.h, seed: (seed >>> 0) + i * 131 });
+    const openings = CAVES.map((c) => ({
+      x: c.x - r.x, z: c.z - r.z, rot: c.rot || 0,
+      halfW: c.width * 0.50, depth: c.depth + 1.5, height: c.height,
+    }));
+    const geo = makeRidgeGeometry(rng, { width: r.w, depth: r.d, height: r.h, seed: (seed >>> 0) + i * 131, openings });
     root.add(mesh(geo, rockMat, r.x, 0, r.z, false, true));
   }
   // talus boulders grounding the northern range
@@ -1121,7 +1164,7 @@ export function buildMountains(mats, seed) {
     b.rotation.set(rng() * 3, rng() * 3, rng() * 3);
     root.add(b);
   }
-  for (const cave of CAVES) root.add(makeCaveSite(mats, cave, rng));
+  for (const cave of CAVES) root.add(makeCaveSite(mats, cave, rng, rockMat));
   return mergeStaticGroup(root);
 }
 

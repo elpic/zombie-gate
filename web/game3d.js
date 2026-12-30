@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
-import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=2';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=5';
+import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=3';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=6';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -142,7 +142,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=28').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=29').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;

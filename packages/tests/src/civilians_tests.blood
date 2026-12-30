@@ -644,3 +644,21 @@ test "villagers gain experience from kills and surviving waves, improving damage
     let after = st2.civilians[0].experience.points
     assert after > before
 }
+
+test "panicking villagers separate instead of stacking on one spot" {
+    let st = zombie_gate.game.new_state(42u64)
+    let a = st.civilians[0]
+    let b = st.civilians[1]
+    a.position.x = 300.0
+    a.position.y = 300.0
+    a.activity = zombie_gate.civilians.Activity.Panicking
+    b.position.x = 300.0
+    b.position.y = 300.0
+    b.activity = zombie_gate.civilians.Activity.Panicking
+    st.civilians[0] = a
+    st.civilians[1] = b
+    zombie_gate.game.tick(mut st, 0.05)
+    let c0 = st.civilians[0]
+    let c1 = st.civilians[1]
+    assert std.f64.hypot(c0.position.x - c1.position.x, c0.position.y - c1.position.y) > 10.0
+}
