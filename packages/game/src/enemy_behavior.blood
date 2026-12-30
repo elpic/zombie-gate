@@ -246,7 +246,7 @@ fn enemy_tick(mut this: zombie_gate.enemies.Enemy, mut st: GameState, enemy_inde
     this.position.x += vx * step
     this.position.y += vy * step
     this.movement.distance_walked += step
-    this.facing = zombie_gate.core.Heading.from_vector(vy, vx)
+    this.facing = zombie_gate.core.Heading.from_vector(vx, vy)
     let after_castle_distance = this.position.squared_distance_to(castle_position)
     let after_angle = std.f64.atan2(this.position.y - zombie_gate.core.CASTLE_Y, this.position.x - zombie_gate.core.CASTLE_X)
     let after_contact_radius = zombie_gate.walls.wall_contact_radius(after_angle)

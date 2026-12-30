@@ -198,3 +198,24 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
     assert n > 0
     assert std.bytes.load_u32_le(out, 80u64) == 16u32
 }
+
+test "zombies face the direction they walk" {
+    let st = zombie_gate.game.new_state(40u64)
+    st.civilians.clear()
+    st.phase = zombie_gate.core.GamePhase.WaveInProgress
+    let east_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 300.0, zombie_gate.core.CASTLE_Y, 1.0, 1.0)
+    let south_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y + 300.0, 1.0, 1.0)
+    assert east_id != 0u32 && south_id != 0u32
+    zombie_gate.game.tick(mut st, 0.05)
+    let i = 0u64
+    while i < st.enemies.len() {
+        let e = st.enemies[i]
+        let fx = std.f64.cos(e.facing.radians)
+        let fy = std.f64.sin(e.facing.radians)
+        let dx = zombie_gate.core.CASTLE_X - e.position.x
+        let dy = zombie_gate.core.CASTLE_Y - e.position.y
+        let d = std.f64.hypot(dx, dy)
+        assert fx * (dx / d) + fy * (dy / d) > 0.99
+        i += 1
+    }
+}
