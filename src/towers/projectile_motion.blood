@@ -1,0 +1,7 @@
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct ProjectileMotion {
+    pub speed: f64,
+    pub flight: zombie_gate.core.Timer,
+}

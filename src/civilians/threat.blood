@@ -1,0 +1,17 @@
+namespace zombie_gate.civilians;
+
+/// Nearest zombie threat seen by a person.
+@derive(Copy)
+pub struct Threat {
+    pub is_present: bool,
+    pub distance_squared: f64,
+    pub position: zombie_gate.core.Position,
+}
+
+pub fn Threat.none() -> Threat {
+    Threat { is_present: false, distance_squared: 1.0e18, position: zombie_gate.core.Position.at(0.0, 0.0) }
+}
+
+pub fn Threat.is_within(this: Threat, radius: f64) -> bool {
+    this.is_present && this.distance_squared <= radius * radius
+}

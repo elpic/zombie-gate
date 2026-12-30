@@ -1,0 +1,10 @@
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct ProjectilePath {
+    pub origin: zombie_gate.core.Position,
+    pub destination: zombie_gate.core.Position,
+    pub current: zombie_gate.core.Position,
+    pub height: f64,
+    pub arc_height: f64,
+}

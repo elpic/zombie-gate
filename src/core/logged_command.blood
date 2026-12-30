@@ -1,0 +1,7 @@
+namespace zombie_gate.core;
+
+@derive(Copy)
+pub struct LoggedCommand {
+    pub tick: u64,
+    pub command: PlayerCommand,
+}

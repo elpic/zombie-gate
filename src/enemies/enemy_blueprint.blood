@@ -1,0 +1,13 @@
+namespace zombie_gate.enemies;
+
+/// Immutable content describing a zombie kind (data lives with the kind it describes).
+@derive(Copy)
+pub struct EnemyBlueprint {
+    health: f64,
+    movement_speed: f64,
+    reward_gold: i32,
+    keep_damage: i32,
+    wall_damage: f64,
+    armor: f64,
+    infectivity: f64,
+}

@@ -1,0 +1,29 @@
+namespace zombie_gate.core;
+
+/// Events drained by the renderer every frame (codes stay stable for the web adapter).
+@derive(Copy, Eq)
+pub enum EventKind {
+    TowerFired,
+    EnemyHit,
+    EnemyDied,
+    BombardExploded,
+    KeepStruck,
+    WaveStarted,
+    WaveCleared,
+    TowerBuilt,
+    TowerUpgraded,
+    TowerSold,
+    LightningStruck,
+    BloaterSplit,
+    Victory,
+    Defeat,
+    FrostBurst,
+    BossEntered,
+    VillagerInfected,
+    VillagerTurned,
+    VillagerPanicked,
+    VillagerSwung,
+    WallBreached,
+    WallDamaged,
+    VillagerCulled,
+}

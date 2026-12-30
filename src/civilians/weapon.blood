@@ -1,0 +1,45 @@
+namespace zombie_gate.civilians;
+
+@derive(Copy, Eq)
+pub enum Weapon {
+    None,
+    Club,
+    Staff,
+    Spear,
+}
+
+pub fn Weapon.code(this: Weapon) -> i32 {
+    match this {
+        .None => 0,
+        .Club => 1,
+        .Staff => 2,
+        .Spear => 3,
+    }
+}
+
+pub fn Weapon.reach(this: Weapon) -> f64 {
+    match this {
+        .Spear => 34.0,
+        .Staff => 30.0,
+        .Club => 25.0,
+        .None => 0.0,
+    }
+}
+
+pub fn Weapon.damage(this: Weapon) -> f64 {
+    match this {
+        .Spear => 22.0,
+        .Staff => 16.0,
+        .Club => 12.0,
+        .None => 0.0,
+    }
+}
+
+pub fn Weapon.cooldown(this: Weapon) -> f64 {
+    match this {
+        .Spear => 1.35,
+        .Staff => 1.2,
+        .Club => 1.0,
+        .None => 1.0,
+    }
+}

@@ -351,13 +351,6 @@ impl zombie_gate.core.Autonomous for Enemy {
     }
 }
 
-@derive(Copy)
-struct PreySpot {
-    is_present: bool,
-    x: f64,
-    y: f64,
-}
-
 fn find_sleeper_prey(st: zombie_gate.core.GameState) -> PreySpot {
     let spot = PreySpot { is_present: false, x: 0.0, y: 0.0 }
     let i = 0u64

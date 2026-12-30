@@ -1,0 +1,7 @@
+namespace zombie_gate.core;
+
+/// A direction the entity is facing, in radians.
+@derive(Copy)
+pub struct Heading {
+    pub radians: f64,
+}

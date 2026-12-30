@@ -1,8 +1,6 @@
-/// Zombie kinds, gait and their blueprints.
 namespace zombie_gate.enemies;
 
 // ── Zombie kinds, gait & blueprints ──────────────────────────────────────────────────────────
-
 @derive(Copy, Eq)
 pub enum EnemyKind {
     Shambler,
@@ -39,54 +37,6 @@ pub fn EnemyKind.from_code(code: i32) -> EnemyKind {
         7 => .FallenGuard,
         _ => .Shambler,
     }
-}
-
-/// Individual pace of a zombie, rolled at spawn (bosses keep a steady stride).
-@derive(Copy, Eq)
-pub enum Gait {
-    Slow,
-    Normal,
-    Fast,
-}
-
-pub fn Gait.code(this: Gait) -> i32 {
-    match this {
-        .Slow => 0,
-        .Normal => 1,
-        .Fast => 2,
-    }
-}
-
-pub fn Gait.speed_multiplier(this: Gait) -> f64 {
-    match this {
-        .Slow => 0.8,
-        .Fast => 1.3,
-        .Normal => 1.0,
-    }
-}
-
-pub fn Gait.health_multiplier(this: Gait) -> f64 {
-    match this {
-        .Slow => 1.12,
-        .Fast => 0.88,
-        .Normal => 1.0,
-    }
-}
-
-pub fn Gait.roll(roll: f64) -> Gait {
-    if roll < 0.26 { Gait.Slow } else if roll < 0.72 { Gait.Normal } else { Gait.Fast }
-}
-
-/// Immutable content describing a zombie kind (data lives with the kind it describes).
-@derive(Copy)
-pub struct EnemyBlueprint {
-    health: f64,
-    movement_speed: f64,
-    reward_gold: i32,
-    keep_damage: i32,
-    wall_damage: f64,
-    armor: f64,
-    infectivity: f64,
 }
 
 pub fn EnemyKind.blueprint(this: EnemyKind) -> EnemyBlueprint {

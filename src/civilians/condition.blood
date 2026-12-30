@@ -1,0 +1,12 @@
+namespace zombie_gate.civilians;
+
+/// Health/condition of a person: healthy, infected (dies when the turn timer ends), a dead body
+/// waiting to rise (reanimation timer), or already turned into a walker.
+@derive(Copy)
+pub enum Condition {
+    Healthy,
+    Infected { infection: Infection },
+    Dead { infection: Infection },
+    Turned,
+    Executed,
+}

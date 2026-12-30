@@ -1,4 +1,3 @@
-/// The whole simulation state, domain-event publishing and the Autonomous actor trait.
 namespace zombie_gate.core;
 
 /// Whole simulation state owned behind the opaque game handle.
@@ -36,9 +35,4 @@ pub struct GameState {
 /// Publishes a domain fact for this tick's dispatcher.
 pub fn publish(mut st: GameState, event: DomainEvent) {
     st.pending_events.push(event)
-}
-
-/// Anything that can advance itself one simulation step, whatever kind of actor it is.
-pub trait Autonomous {
-    fn advance(mut this: Self, mut world: GameState, index: u64, delta: f64) -> Self
 }

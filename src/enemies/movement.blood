@@ -1,0 +1,8 @@
+namespace zombie_gate.enemies;
+
+/// Pacing and how far the walk cycle has travelled.
+@derive(Copy)
+pub struct Movement {
+    pub speed: f64,
+    pub distance_walked: f64,
+}

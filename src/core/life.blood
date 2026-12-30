@@ -1,0 +1,8 @@
+namespace zombie_gate.core;
+
+/// Whether an entity is still in play or destroyed.
+@derive(Copy, Eq)
+pub enum Life {
+    Alive,
+    Dead,
+}

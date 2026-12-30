@@ -1,0 +1,32 @@
+namespace zombie_gate.walls;
+
+// ── Wall constants ───────────────────────────────────────────────────────────────────────────
+pub const SEGMENT_COUNT: u64 = 16u64
+
+pub const SEGMENT_ANGLE: f64 = 0.39269908169872414 // 2*pi / 16
+
+pub const KEEP_RADIUS: f64 = 74.0
+
+pub const GATE_HEALTH: f64 = 180.0
+
+pub const STONE_HEALTH: f64 = 280.0
+
+pub const ATTACK_INTERVAL: f64 = 1.15
+
+pub const KEEP_ATTACK_INTERVAL: f64 =2.6
+
+/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
+pub fn wall_contact_radius(angle: f64) -> f64 {
+    let cosine = std.f64.cos(angle * 4.0)
+    let absolute = if cosine < 0.0 { -cosine } else { cosine }
+    let blend = (absolute - zombie_gate.core.GATE_COSINE_MINIMUM) / (1.0 - zombie_gate.core.GATE_COSINE_MINIMUM)
+    let gate_weight = if blend < 0.0 { 0.0 } else if blend > 1.0 { 1.0 } else { blend }
+    zombie_gate.core.WALL_FACE + (zombie_gate.core.GATE_FACE - zombie_gate.core.WALL_FACE) * gate_weight
+}
+
+/// The wall segment index a zombie aims at when marching toward a goal point on the wall.
+pub fn wall_segment_index(goal_x: f64, goal_y: f64) -> i32 {
+    let angle = std.f64.atan2(goal_y - zombie_gate.core.CASTLE_Y, goal_x - zombie_gate.core.CASTLE_X)
+    let normalized = if angle < 0.0 { angle + 6.283185307179586 } else { angle }
+    (std.f64.round(normalized / SEGMENT_ANGLE).to_u64() % SEGMENT_COUNT).to_i32()
+}

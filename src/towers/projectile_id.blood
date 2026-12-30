@@ -1,0 +1,6 @@
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct ProjectileId {
+    pub value: u32,
+}

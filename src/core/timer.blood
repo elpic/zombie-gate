@@ -1,0 +1,8 @@
+namespace zombie_gate.core;
+
+/// A countdown measured in seconds, remembering how long it was set for.
+@derive(Copy)
+pub struct Timer {
+    pub remaining: f64,
+    pub duration: f64,
+}

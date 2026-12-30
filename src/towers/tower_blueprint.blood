@@ -1,0 +1,10 @@
+namespace zombie_gate.towers;
+
+/// Everything a tower needs to know about its own kind: cost, upgrade prices and per-level stats.
+@derive(Copy)
+pub struct TowerBlueprint {
+    pub kind: TowerKind,
+    pub base_cost: i32,
+    pub upgrade_costs: [i32; 2],
+    pub level_stats: [TowerStats; 3],
+}

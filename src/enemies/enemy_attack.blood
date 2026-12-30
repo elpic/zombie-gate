@@ -1,0 +1,10 @@
+namespace zombie_gate.enemies;
+
+/// Damage this zombie deals to the keep, to walls, and how virulent its bite is.
+@derive(Copy)
+pub struct EnemyAttack {
+    pub keep_damage: i32,
+    pub wall_damage: f64,
+    pub infectivity: f64,
+    pub cooldown: zombie_gate.core.Timer,
+}

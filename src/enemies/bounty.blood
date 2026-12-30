@@ -1,0 +1,7 @@
+namespace zombie_gate.enemies;
+
+/// Reward granted when this zombie is killed.
+@derive(Copy)
+pub struct Bounty {
+    pub gold: i32,
+}

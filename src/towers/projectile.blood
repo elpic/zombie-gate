@@ -1,73 +1,4 @@
-/// The Projectile entity: typed path/motion/impact attributes, flight step and constructors.
 namespace zombie_gate.towers;
-
-// ── Projectiles ──────────────────────────────────────────────────────────────────────────────
-
-@derive(Copy, Eq)
-pub enum ProjectileKind {
-    Bolt,
-    Mortar,
-    FrostShard,
-}
-
-pub fn ProjectileKind.code(this: ProjectileKind) -> i32 {
-    match this {
-        .Bolt => 0,
-        .Mortar => 1,
-        .FrostShard => 2,
-    }
-}
-
-pub fn ProjectileKind.from_code(code: i32) -> ProjectileKind {
-    match code {
-        1 => .Mortar,
-        2 => .FrostShard,
-        _ => .Bolt,
-    }
-}
-
-@derive(Copy)
-pub struct ProjectileId {
-    pub value: u32,
-}
-
-@derive(Copy)
-pub struct PadReference {
-    pub index: i32,
-}
-
-@derive(Copy)
-pub struct TargetEnemy {
-    pub enemy_id: u32,
-}
-
-@derive(Copy)
-pub struct SlowEffect {
-    pub duration: f64,
-    pub factor: f64,
-}
-
-@derive(Copy)
-pub struct ProjectilePath {
-    pub origin: zombie_gate.core.Position,
-    pub destination: zombie_gate.core.Position,
-    pub current: zombie_gate.core.Position,
-    pub height: f64,
-    pub arc_height: f64,
-}
-
-@derive(Copy)
-pub struct ProjectileMotion {
-    pub speed: f64,
-    pub flight: zombie_gate.core.Timer,
-}
-
-@derive(Copy)
-pub struct ProjectileImpact {
-    pub damage: f64,
-    pub splash_radius: f64,
-    pub slowdown: SlowEffect,
-}
 
 @derive(Copy)
 pub struct Projectile {
@@ -176,7 +107,6 @@ pub fn Projectile.tick(mut this: Projectile, mut st: zombie_gate.core.GameState,
         },
     }
 }
-
 
 impl zombie_gate.core.Autonomous for Projectile {
     fn advance(mut this: Projectile, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Projectile {

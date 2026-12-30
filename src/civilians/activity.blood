@@ -1,0 +1,21 @@
+namespace zombie_gate.civilians;
+
+/// What a villager or guard is doing right now while healthy.
+@derive(Copy, Eq)
+pub enum Activity {
+    AtEase,
+    Panicking,
+    Huddled,
+    Returning,
+    Fighting,
+}
+
+pub fn Activity.code(this: Activity) -> i32 {
+    match this {
+        .AtEase => 0,
+        .Panicking => 1,
+        .Huddled => 3,
+        .Returning => 4,
+        .Fighting => 5,
+    }
+}

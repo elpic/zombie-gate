@@ -1,0 +1,13 @@
+namespace zombie_gate.civilians;
+
+/// A nearby person who looks infected or is a corpse that might rise.
+@derive(Copy)
+pub struct CullTarget {
+    pub is_present: bool,
+    pub target_id: u32,
+    pub position: zombie_gate.core.Position,
+}
+
+pub fn CullTarget.none() -> CullTarget {
+    CullTarget { is_present: false, target_id: 0u32, position: zombie_gate.core.Position.at(0.0, 0.0) }
+}

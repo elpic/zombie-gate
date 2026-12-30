@@ -1,0 +1,14 @@
+namespace zombie_gate.core;
+
+/// Renderer-facing event record. `subject`, `value` and `detail` carry kind-specific data.
+@derive(Copy)
+pub struct Event {
+    pub kind: EventKind,
+    pub subject: i32,
+    pub value: i32,
+    pub detail: i32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}

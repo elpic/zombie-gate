@@ -1,0 +1,7 @@
+namespace zombie_gate.enemies;
+
+/// Armour reduces incoming damage by a fraction (0.0 = none).
+@derive(Copy)
+pub struct Armor {
+    pub reduction: f64,
+}

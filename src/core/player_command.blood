@@ -1,0 +1,10 @@
+namespace zombie_gate.core;
+
+/// Player intents recorded with the tick they happened on (inputs, not derived state).
+@derive(Copy)
+pub enum PlayerCommand {
+    BuildTower { pad: i32, kind: i32 },
+    UpgradeTower { pad: i32 },
+    SellTower { pad: i32 },
+    StartWave,
+}

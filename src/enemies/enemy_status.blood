@@ -1,0 +1,21 @@
+namespace zombie_gate.enemies;
+
+/// Active crowd-control and hit feedback timers on a zombie.
+@derive(Copy)
+pub struct EnemyStatus {
+    pub stun_timer: zombie_gate.core.Timer,
+    pub feeding_timer: zombie_gate.core.Timer,
+    pub slow_factor: f64,
+    pub slow_timer: zombie_gate.core.Timer,
+    pub flash_timer: zombie_gate.core.Timer,
+}
+
+pub fn EnemyStatus.fresh() -> EnemyStatus {
+    EnemyStatus {
+        stun_timer: zombie_gate.core.Timer.finished(),
+        feeding_timer: zombie_gate.core.Timer.finished(),
+        slow_factor: 1.0,
+        slow_timer: zombie_gate.core.Timer.finished(),
+        flash_timer: zombie_gate.core.Timer.finished(),
+    }
+}

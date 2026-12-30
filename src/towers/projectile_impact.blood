@@ -1,0 +1,8 @@
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct ProjectileImpact {
+    pub damage: f64,
+    pub splash_radius: f64,
+    pub slowdown: SlowEffect,
+}

@@ -1,0 +1,7 @@
+namespace zombie_gate.towers;
+
+@derive(Copy)
+pub struct SlowEffect {
+    pub duration: f64,
+    pub factor: f64,
+}

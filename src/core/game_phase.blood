@@ -1,0 +1,10 @@
+namespace zombie_gate.core;
+
+/// Game flow: preparing between waves, a wave in progress, victory or defeat.
+@derive(Copy, Eq)
+pub enum GamePhase {
+    Preparing,
+    WaveInProgress,
+    Victory,
+    Defeat,
+}

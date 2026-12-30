@@ -1,0 +1,16 @@
+namespace zombie_gate.civilians;
+
+@derive(Copy, Eq)
+pub enum Pose {
+    Standing,
+    Sitting,
+    Lying,
+}
+
+pub fn Pose.code(this: Pose) -> i32 {
+    match this {
+        .Standing => 0,
+        .Sitting => 1,
+        .Lying => 2,
+    }
+}

@@ -1,0 +1,9 @@
+namespace zombie_gate.civilians;
+
+// ── Person entity ────────────────────────────────────────────────────────────────────────────
+/// Personal temperament: how easily they scare and whether they will put down a neighbour who looks infected.
+@derive(Copy)
+pub struct PersonTraits {
+    pub is_miedoso: bool,
+    pub will_cull_infected: bool,
+}
