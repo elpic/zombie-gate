@@ -139,14 +139,17 @@ src/walls/walls.blood         namespace zombie_gate.walls: WallKind, WallSegment
 src/enemies/enemies.blood     namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy attributes (Position, Heading, Movement, EnemyMission, EnemyAttack, EnemyStatus, Armor, Bounty) + spawn/tick/apply_hit
 src/towers/towers.blood       namespace zombie_gate.towers: TowerKind/Tower/Projectile entities, stats, tower & projectile tick
 src/civilians/civilians.blood namespace zombie_gate.civilians: Civilian entity (Condition/Infection, goals, threat perception, fight/flee methods)
-src/dynamics/state.blood      namespace zombie_gate.dynamics: GameState reset & construction
+src/dynamics/state.blood      namespace zombie_gate.dynamics: GameState reset/construction, command recording
 src/dynamics/population.blood namespace zombie_gate.dynamics: spawn layout tables, civilian/guard spawning, refill, roster updates, zombie spawning
 src/dynamics/combat.blood     namespace zombie_gate.dynamics: enemy lookup, damage/slow, area frost & feeding
+src/dynamics/events.blood     namespace zombie_gate.dynamics: domain-event dispatcher (kills/rewards, splits, infections, turns, keep hits, wave clear)
 src/dynamics/waves.blood      namespace zombie_gate.dynamics: wave composition, shuffle, start wave
 src/dynamics/commands.blood   namespace zombie_gate.dynamics: build / upgrade / sell tower commands
-src/dynamics/tick.blood       namespace zombie_gate.dynamics: orchestrating tick & fixed-step accumulator
+src/dynamics/replay.blood     namespace zombie_gate.dynamics: rebuilds a run from its seed + logged player commands
+src/dynamics/tick.blood       namespace zombie_gate.dynamics: orchestrating tick, event dispatch & fixed-step accumulator
 src/snapshot/snapshot.blood   namespace zombie_gate.snapshot: little-endian binary snapshot encoder
-src/api/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …) and native main
+src/snapshot/replay.blood     namespace zombie_gate.snapshot: binary replay encoder (seed + ticked command log)
+src/api/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …, save_progress, load_progress) and native main
 src/tests/*_tests.blood       native tests in zombie_gate.tests.* namespaces
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
@@ -181,6 +184,23 @@ for walk-cycle animation and towers prioritise enemies closest to the castle. On
 roads exist in the world geometry (to the west and south-east gates), using the same cobble
 texture/scale as the courtyard floor. Procedural seeded low-poly mountain ridges frame the
 horizon and change every restart.
+
+### Event-driven core & replay
+
+- Entities publish **domain events** (`EnemyDefeated`, `WallDamaged`, `WallBreached`, `KeepStruck`,
+  `VillagerInfected`, `VillagerTurned`, `WaveCleared`) instead of mutating global consequences; the
+  dispatcher in `dynamics/events.blood` reacts (gold/score, bloater splits, feeding pause, corpse
+  reanimation, keep damage/defeat, wave bonuses & victory).
+- Progress is saved as **what happened**, not as a state dump: the replay log is the seed plus
+  every player command (`BuildTower`/`UpgradeTower`/`SellTower`/`StartWave`) stamped with the tick
+  it occurred on. Character positions, wave spawns and combat all derive deterministically from
+  that log, so loading rebuilds the exact same battle.
+- Driving port: `save_progress(game, out)` / `load_progress(bytes)`; the web shell autosaves to
+  `localStorage` every few seconds and after each command, and resumes on reload.
+- Distances are written as natural radii (`NOTICE_RADIUS = 62`, `BITE_RADIUS = 12`, …) with
+  `Position.within_distance`/`Threat.is_within` instead of pre-squared magic numbers; shared
+  attributes (`Position`, `Heading`, `Health`, `Life`, `Timer`) are reused across enemies,
+  civilians, towers, projectiles, walls and the keep.
 
 ### 3D rendering
 

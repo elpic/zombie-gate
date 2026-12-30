@@ -16,7 +16,7 @@ pub fn reset_state(mut st: zombie_gate.core.GameState, seed: u64) {
     st.towers.clear()
     let i = 0u64
     while i < zombie_gate.core.PAD_COUNT {
-        st.towers.push(zombie_gate.towers.Tower.empty())
+        st.towers.push(zombie_gate.towers.Tower.empty(zombie_gate.core.Position.at(zombie_gate.core.PAD_X[i], zombie_gate.core.PAD_Y[i])))
         i += 1
     }
     st.enemies.clear()
@@ -31,6 +31,9 @@ pub fn reset_state(mut st: zombie_gate.core.GameState, seed: u64) {
     st.next_civilian_id = 1
     st.next_projectile_id = 1
     st.boss_spawned = false
+    st.tick_count = 0
+    st.pending_events.clear()
+    st.command_log.clear()
     st.wall_segments.clear()
     let segment = 0u64
     while segment < zombie_gate.walls.SEGMENT_COUNT {
@@ -67,7 +70,15 @@ pub fn new_state(seed: u64) -> zombie_gate.core.GameState {
         next_civilian_id: 1,
         next_projectile_id: 1,
         boss_spawned: false,
+        tick_count: 0,
+        pending_events: Vec.new(),
+        command_log: Vec.new(),
     }
     reset_state(mut st, seed)
     st
+}
+
+/// Records a player intent with the tick it happened on so the run can be replayed later.
+pub fn record_command(mut st: zombie_gate.core.GameState, command: zombie_gate.core.PlayerCommand) {
+    st.command_log.push(zombie_gate.core.LoggedCommand { tick: st.tick_count, command: command })
 }

@@ -99,6 +99,25 @@ pub fn capture_snapshot(game: u64, mut out: [u8]) -> i32 {
     zombie_gate.snapshot.encode_snapshot(mut st, mut out)
 }
 
+@export("save_progress")
+pub fn save_progress(game: u64, mut out: [u8]) -> i32 {
+    let st: zombie_gate.core.GameState = std.hot.box_take<zombie_gate.core.GameState>(game)
+    defer std.hot.box_put<zombie_gate.core.GameState>(game, move st)
+    zombie_gate.snapshot.encode_replay(st, mut out)
+}
+
+@export("load_progress")
+pub fn load_progress(bytes: [u8]) -> u64 {
+    let restored = zombie_gate.dynamics.replay_state(bytes)
+    match restored {
+        .Some(st) => match std.hot.try_box_new<zombie_gate.core.GameState>(st) {
+            .Ok(handle) => handle,
+            .Err(_) => 0u64,
+        },
+        .None => 0u64,
+    }
+}
+
 pub fn main() -> u8 {
     0
 }

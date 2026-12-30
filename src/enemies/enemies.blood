@@ -281,13 +281,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
                     this.attack.cooldown = zombie_gate.core.Timer.starting(zombie_gate.walls.KEEP_ATTACK_INTERVAL)
                     let damage = this.attack.keep_damage
                     let kind = this.kind.code()
-                    st.keep_health.damage(damage.to_f64())
-                    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.KeepStruck, kind, damage, 0, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y, this.position.x, this.position.y)
-                    if st.keep_health.is_depleted() {
-                        st.keep_health.current = 0.0
-                        st.phase = zombie_gate.core.GamePhase.Defeat
-                        zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.Defeat, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
-                    }
+                    zombie_gate.core.publish(mut st, zombie_gate.core.DomainEvent.KeepStruck { enemy_kind: kind, damage: damage, position: this.position })
                 }
             },
             .AttackingWall { wall_segment } => {
@@ -303,7 +297,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
                         let broke = segment.take_damage(wall_damage)
                         st.wall_segments[segment_index] = segment
                         if broke {
-                            zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.WallBreached, wall_segment, segment.kind.code(), 0, wall_x, wall_y, 0.0, 0.0)
+                            zombie_gate.core.publish(mut st, zombie_gate.core.DomainEvent.WallBreached { wall_segment: wall_segment, wall_kind: segment.kind.code(), position: zombie_gate.core.Position.at(wall_x, wall_y) })
                             let gap_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
                             let gap_radius = zombie_gate.walls.wall_contact_radius(gap_angle) - 6.0
                             this.mission = .EnterBreach {
@@ -318,7 +312,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
                             let contact_radius = zombie_gate.walls.wall_contact_radius(zombie_angle)
                             let hit_x = zombie_gate.core.CASTLE_X + std.f64.cos(zombie_angle) * contact_radius
                             let hit_y = zombie_gate.core.CASTLE_Y + std.f64.sin(zombie_angle) * contact_radius
-                            zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.WallDamaged, wall_segment, (wall_damage * 10.0).to_i32(), segment.kind.code(), hit_x, hit_y, 0.0, 0.0)
+                            zombie_gate.core.publish(mut st, zombie_gate.core.DomainEvent.WallDamaged { wall_segment: wall_segment, wall_kind: segment.kind.code(), damage_tenths: (wall_damage * 10.0).to_i32(), position: zombie_gate.core.Position.at(hit_x, hit_y) })
                         }
                     }
                 } else {
@@ -385,6 +379,9 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
         .AssaultKeep { destination } => { mut_target = destination },
         _ => { mut_target = wall_point(zombie_angle) },
     }
+    let separation_squared = zombie_gate.core.SEPARATION_RADIUS * zombie_gate.core.SEPARATION_RADIUS
+    let pad_avoidance_squared = zombie_gate.core.PAD_AVOIDANCE_RADIUS * zombie_gate.core.PAD_AVOIDANCE_RADIUS
+    let crypt_avoidance_squared = zombie_gate.core.CRYPT_AVOIDANCE_RADIUS * zombie_gate.core.CRYPT_AVOIDANCE_RADIUS
     let speed = this.movement.speed
         * (if this.status.slow_timer.is_running() { this.status.slow_factor } else { 1.0 })
         * (if hunting { zombie_gate.civilians.HUNT_SPEED_MULTIPLIER } else { 1.0 })
@@ -405,7 +402,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
                 let ddx = this.position.x - other.position.x
                 let ddy = this.position.y - other.position.y
                 let d2 = ddx * ddx + ddy * ddy
-                if d2 > 0.01 && d2 < zombie_gate.core.SEPARATION_RADIUS_SQUARED {
+                if d2 > 0.01 && d2 < separation_squared {
                     let dd = std.f64.sqrt(d2)
                     let w = (zombie_gate.core.SEPARATION_RADIUS - dd) / zombie_gate.core.SEPARATION_RADIUS
                     sx_sum += (ddx / dd) * w
@@ -426,7 +423,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
         let pdx = this.position.x - zombie_gate.core.PAD_X[pk]
         let pdy = this.position.y - zombie_gate.core.PAD_Y[pk]
         let pd2 = pdx * pdx + pdy * pdy
-        if pd2 > 0.01 && pd2 < zombie_gate.core.PAD_AVOIDANCE_RADIUS_SQUARED {
+        if pd2 > 0.01 && pd2 < pad_avoidance_squared {
             let pd = std.f64.sqrt(pd2)
             let rx = pdx / pd
             let ry = pdy / pd
@@ -461,7 +458,7 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
         let pdx = this.position.x - zombie_gate.core.CRYPT_X[ck]
         let pdy = this.position.y - zombie_gate.core.CRYPT_Y[ck]
         let pd2 = pdx * pdx + pdy * pdy
-        if pd2 > 0.01 && pd2 < zombie_gate.core.CRYPT_AVOIDANCE_RADIUS_SQUARED {
+        if pd2 > 0.01 && pd2 < crypt_avoidance_squared {
             let pd = std.f64.sqrt(pd2)
             let rx = pdx / pd
             let ry = pdy / pd
@@ -549,8 +546,8 @@ fn find_sleeper_prey(st: zombie_gate.core.GameState) -> PreySpot {
         let citizen = st.civilians[i]
         if citizen.is_sleeping_prey() {
             spot.is_present = true
-            spot.x = citizen.x
-            spot.y = citizen.y
+            spot.x = citizen.position.x
+            spot.y = citizen.position.y
             return spot
         }
         i += 1
@@ -560,17 +557,17 @@ fn find_sleeper_prey(st: zombie_gate.core.GameState) -> PreySpot {
 
 fn find_awake_prey(position: zombie_gate.core.Position, st: zombie_gate.core.GameState) -> PreySpot {
     let spot = PreySpot { is_present: false, x: 0.0, y: 0.0 }
-    let best_distance = zombie_gate.civilians.AGGRO_DISTANCE_SQUARED
+    let best_distance = zombie_gate.civilians.AGGRO_RADIUS * zombie_gate.civilians.AGGRO_RADIUS
     let i = 0u64
     while i < st.civilians.len() {
         let citizen = st.civilians[i]
         if citizen.is_awake_prey() {
-            let distance = position.squared_distance_to(zombie_gate.core.Position.at(citizen.x, citizen.y))
+            let distance = position.squared_distance_to(citizen.position)
             if distance < best_distance {
                 spot.is_present = true
                 best_distance = distance
-                spot.x = citizen.x
-                spot.y = citizen.y
+                spot.x = citizen.position.x
+                spot.y = citizen.position.y
             }
         }
         i += 1

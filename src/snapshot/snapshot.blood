@@ -80,7 +80,7 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
         let recoil_milli = if tower.recoil > 0.0 { (zombie_gate.core.clamp_f64(tower.recoil / 0.26, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
         put_u32(mut out, offset, tower.kind.code().to_u32()); offset += 4u64
         put_u32(mut out, offset, tower.level.to_u32()); offset += 4u64
-        put_u32(mut out, offset, zombie_gate.core.encode_angle(tower.facing_angle)); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_angle(tower.facing.radians)); offset += 4u64
         put_u32(mut out, offset, recoil_milli); offset += 4u64
         put_u32(mut out, offset, cooldown_milli); offset += 4u64
         put_u32(mut out, offset, tower.invested_gold.to_u32()); offset += 4u64
@@ -140,11 +140,11 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
             put_u32(mut out, offset, projectile.id); offset += 4u64
             put_u32(mut out, offset, projectile.kind.code().to_u32()); offset += 4u64
             put_u32(mut out, offset, projectile.source_pad_index.to_u32()); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.y)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.z, 32.0)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.target_x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.target_y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.position.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.position.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.height, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.destination.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.destination.y)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.flight.elapsed_fraction(), 1000.0)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.splash_radius, 32.0)); offset += 4u64
             put_u32(mut out, offset, if projectile.kind == zombie_gate.towers.ProjectileKind.FrostShard { 1u32 } else { 0u32 }); offset += 4u64
@@ -163,9 +163,9 @@ pub fn encode_snapshot(mut st: zombie_gate.core.GameState, mut out: [u8]) -> i32
             put_u32(mut out, offset, person.id); offset += 4u64
             let packed = person.variant + state_code * 8 + person.role.code() * 64 + person.pose.code() * 256 + person.weapon.code() * 1024 + (if person.is_miedoso { 1 } else { 0 }) * 4096
             put_u32(mut out, offset, packed.to_u32()); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(person.x)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_position(person.y)); offset += 4u64
-            put_u32(mut out, offset, zombie_gate.core.encode_angle(person.facing_angle)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_angle(person.facing.radians)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(person.distance_walked, 32.0)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(timer.remaining, 1000.0)); offset += 4u64
             put_u32(mut out, offset, zombie_gate.core.encode_scale(timer.duration, 1000.0)); offset += 4u64

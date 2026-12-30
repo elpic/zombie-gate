@@ -31,6 +31,10 @@ let civTurnToastAt = -10;
 let lastScreamAt = -10;
 let lastWallSfxAt = 0;
 let lastWallNumAt = 0;
+const PROGRESS_KEY = 'zombie-gate:progress';
+let replayPtr = 0;
+let saveElapsed = 0;
+let resumedSave = false;
 const heldKeys = new Set();
 let dragPan = null;
 let touchPan = null;
@@ -109,14 +113,49 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=15').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=16').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
   if (typeof ex.__wasm_call_ctors === 'function') ex.__wasm_call_ctors();
   snapPtr = ex.blood_alloc(SNAP_BYTES, 16) >>> 0;
+  replayPtr = ex.blood_alloc(65536, 16) >>> 0;
   gameSeed = (Math.random() * 1e9) >>> 0;
   handle = ex.new_game(gameSeed);
+  // Resume saved progress: the saved replay is the seed + the player commands that happened.
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (raw) {
+      const bin = atob(raw);
+      if (bin.length > 28 && bin.length <= 65536) {
+        const dst = new Uint8Array(memory.buffer, replayPtr, bin.length);
+        for (let i = 0; i < bin.length; i++) dst[i] = bin.charCodeAt(i);
+        const restored = ex.load_progress(replayPtr, bin.length);
+        if (restored && restored !== 0n) {
+          ex.dispose_game(handle);
+          handle = restored;
+          resumedSave = true;
+        }
+      }
+    }
+  } catch (e) { /* storage unavailable: start fresh */ }
+}
+
+function saveProgress() {
+  if (!ex || !handle || !started || ended) return;
+  try {
+    const n = ex.save_progress(handle, replayPtr, 65536);
+    if (n <= 0) return;
+    const view = new Uint8Array(memory.buffer, replayPtr, n);
+    let s = '';
+    for (let i = 0; i < n; i++) s += String.fromCharCode(view[i]);
+    localStorage.setItem(PROGRESS_KEY, btoa(s));
+  } catch (e) { /* ignore quota / privacy errors */ }
+}
+
+function clearSavedProgress() {
+  try { localStorage.removeItem(PROGRESS_KEY); } catch (e) { /* ignore */ }
+  resumedSave = false;
 }
 
 function readSnapshot() {
@@ -193,7 +232,7 @@ function readSnapshot() {
 // ── Commands ──────────────────────────────────────────────────────────────────────────────────
 function cmdPlace(pad, kind) {
   const rc = ex.build_tower(handle, pad, kind);
-  if (rc === 0) return true;
+  if (rc === 0) { saveProgress(); return true; }
   const msgs = { [-1]: 'Invalid pad', [-3]: 'That pad is occupied', [-4]: 'Not enough gold', [-6]: 'The gate has fallen' };
   toast(msgs[rc] || 'Cannot build there');
   audio.play('error');
@@ -201,7 +240,7 @@ function cmdPlace(pad, kind) {
 }
 function cmdUpgrade(pad) {
   const rc = ex.upgrade_tower(handle, pad);
-  if (rc === 0) return true;
+  if (rc === 0) { saveProgress(); return true; }
   const msgs = { [-2]: 'No tower here', [-4]: 'Not enough gold', [-5]: 'Already max level', [-6]: 'The gate has fallen' };
   toast(msgs[rc] || 'Cannot upgrade');
   audio.play('error');
@@ -209,7 +248,7 @@ function cmdUpgrade(pad) {
 }
 function cmdSell(pad) {
   const rc = ex.sell_tower(handle, pad);
-  if (rc === 0) return true;
+  if (rc === 0) { saveProgress(); return true; }
   toast('No tower to sell');
   audio.play('error');
   return false;
@@ -217,7 +256,7 @@ function cmdSell(pad) {
 function cmdStartWave() {
   if (!started || ended || paused || helpOpen || !state) return;
   if (state.header.phase !== 0 || state.header.wave >= WAVES) return;
-  if (ex.start_wave(handle) === 0) waveCleared = false;
+  if (ex.start_wave(handle) === 0) { waveCleared = false; saveProgress(); }
   else audio.play('error');
 }
 
@@ -436,6 +475,7 @@ function clearEffects() {
   panelKey = '';
 }
 function resetGame() {
+  clearSavedProgress();
   const seed = (Math.random() * 1e9) >>> 0;
   gameSeed = seed;
   ex.restart_game(handle, seed);
@@ -460,7 +500,22 @@ function startGame() {
   document.body.classList.add('playing');
   $('titleScreen').classList.add('hidden');
   $('loading').classList.add('hidden');
-  resetGame();
+  if (resumedSave) {
+    // The wasm handle was already rebuilt from the saved seed + command log during init.
+    resumedSave = false;
+    clearEffects();
+    if (world) world.clearFx();
+    buildKind = -1; selectedPad = -1; hoverPad = -1;
+    paused = false; speed = 1; ended = false; endTimer = -1; endResult = 0; helpOpen = false;
+    updateSpeedButton(); updatePauseButton();
+    $('endScreen').classList.add('hidden');
+    $('helpModal').classList.add('hidden');
+    $('bossBar').classList.add('hidden');
+    state = readSnapshot();
+    announce('WELCOME BACK', 'The night resumes where you left it', false, 1.9);
+  } else {
+    resetGame();
+  }
   updateDOM();
 }
 function endGameScreen() {
@@ -869,6 +924,11 @@ function frame(ts) {
   if (dt <= 0) dt = 1 / 60;
   realTime += dt;
 
+  saveElapsed += dt;
+  if (saveElapsed > 3 && started && !ended && !paused) {
+    saveElapsed = 0;
+    saveProgress();
+  }
   if (started) {
     simulateFrame(dt);
     const snap = readSnapshot();

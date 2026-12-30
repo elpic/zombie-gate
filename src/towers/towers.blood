@@ -117,29 +117,32 @@ pub fn turn_towards(current: f64, desired: f64, max_step: f64) -> f64 {
 pub struct Tower {
     pub kind: TowerKind,
     pub level: i32,
+    pub position: zombie_gate.core.Position,
     pub cooldown: zombie_gate.core.Timer,
-    pub facing_angle: f64,
+    pub facing: zombie_gate.core.Heading,
     pub recoil: f64,
     pub invested_gold: i32,
 }
 
-pub fn Tower.empty() -> Tower {
+pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
     Tower {
         kind: TowerKind.Empty,
         level: 0,
+        position: at,
         cooldown: zombie_gate.core.Timer.finished(),
-        facing_angle: 0.0,
+        facing: zombie_gate.core.Heading { radians: 0.0 },
         recoil: 0.0,
         invested_gold: 0,
     }
 }
 
-pub fn Tower.built(kind: TowerKind, gold_spent: i32) -> Tower {
+pub fn Tower.built(kind: TowerKind, gold_spent: i32, at: zombie_gate.core.Position) -> Tower {
     Tower {
         kind: kind,
         level: 1,
+        position: at,
         cooldown: zombie_gate.core.Timer.starting(0.2),
-        facing_angle: -1.5707963,
+        facing: zombie_gate.core.Heading { radians: -1.5707963 },
         recoil: 0.0,
         invested_gold: gold_spent,
     }
@@ -170,14 +173,12 @@ pub fn Tower.tick(mut this: Tower, mut st: zombie_gate.core.GameState, pad_index
         this.recoil -= delta
         if this.recoil < 0.0 { this.recoil = 0.0 }
     }
-    let pad_x = zombie_gate.core.PAD_X[pad_index]
-    let pad_y = zombie_gate.core.PAD_Y[pad_index]
     let stats = this.stats()
-    let target_index = find_target(st, pad_x, pad_y, stats.range)
+    let target_index = find_target(st, this.position.x, this.position.y, stats.range)
     if target_index >= 0 {
         let target = st.enemies[target_index.to_u64()]
-        let desired_angle = std.f64.atan2(target.position.y - pad_y, target.position.x - pad_x)
-        this.facing_angle = turn_towards(this.facing_angle, desired_angle, delta * 8.0)
+        let desired_angle = std.f64.atan2(target.position.y - this.position.y, target.position.x - this.position.x)
+        this.facing = zombie_gate.core.Heading { radians: turn_towards(this.facing.radians, desired_angle, delta * 8.0) }
         if !this.cooldown.is_running() {
             this.cooldown = zombie_gate.core.Timer.starting(stats.cooldown)
             this.recoil = 0.26
@@ -245,13 +246,10 @@ pub struct Projectile {
     pub id: u32,
     pub kind: ProjectileKind,
     pub source_pad_index: i32,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub start_x: f64,
-    pub start_y: f64,
-    pub target_x: f64,
-    pub target_y: f64,
+    pub position: zombie_gate.core.Position,
+    pub height: f64,
+    pub origin: zombie_gate.core.Position,
+    pub destination: zombie_gate.core.Position,
     pub target_enemy_id: u32,
     pub speed: f64,
     pub damage: f64,
@@ -262,19 +260,16 @@ pub struct Projectile {
     pub arc_height: f64,
 }
 
-pub fn Projectile.bolt(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y: f64, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
+pub fn Projectile.bolt(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
     Projectile {
         life: zombie_gate.core.Life.Alive,
         id: id,
         kind: ProjectileKind.Bolt,
         source_pad_index: source_pad,
-        x: muzzle_x,
-        y: muzzle_y,
-        z: 0.0,
-        start_x: muzzle_x,
-        start_y: muzzle_y,
-        target_x: target.position.x,
-        target_y: target.position.y,
+        position: muzzle,
+        height: 0.0,
+        origin: muzzle,
+        destination: target.position,
         target_enemy_id: target.id,
         speed: stats.projectile_speed,
         damage: stats.damage,
@@ -286,19 +281,16 @@ pub fn Projectile.bolt(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y: f64, t
     }
 }
 
-pub fn Projectile.frost_shard(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y: f64, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
+pub fn Projectile.frost_shard(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
     Projectile {
         life: zombie_gate.core.Life.Alive,
         id: id,
         kind: ProjectileKind.FrostShard,
         source_pad_index: source_pad,
-        x: muzzle_x,
-        y: muzzle_y,
-        z: 0.0,
-        start_x: muzzle_x,
-        start_y: muzzle_y,
-        target_x: target.position.x,
-        target_y: target.position.y,
+        position: muzzle,
+        height: 0.0,
+        origin: muzzle,
+        destination: target.position,
         target_enemy_id: target.id,
         speed: stats.projectile_speed,
         damage: stats.damage,
@@ -310,8 +302,8 @@ pub fn Projectile.frost_shard(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y:
     }
 }
 
-pub fn Projectile.mortar(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y: f64, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
-    let distance = std.f64.hypot(target.position.x - muzzle_x, target.position.y - muzzle_y)
+pub fn Projectile.mortar(id: u32, source_pad: i32, muzzle: zombie_gate.core.Position, target: zombie_gate.enemies.Enemy, stats: TowerStats) -> Projectile {
+    let distance = muzzle.distance_to(target.position)
     let duration = zombie_gate.core.clamp_f64(distance / stats.projectile_speed + 0.35, 0.45, 1.5)
     let arc_height = 70.0 + distance * 0.12
     Projectile {
@@ -319,13 +311,10 @@ pub fn Projectile.mortar(id: u32, source_pad: i32, muzzle_x: f64, muzzle_y: f64,
         id: id,
         kind: ProjectileKind.Mortar,
         source_pad_index: source_pad,
-        x: muzzle_x,
-        y: muzzle_y,
-        z: 0.0,
-        start_x: muzzle_x,
-        start_y: muzzle_y,
-        target_x: target.position.x,
-        target_y: target.position.y,
+        position: muzzle,
+        height: 0.0,
+        origin: muzzle,
+        destination: target.position,
         target_enemy_id: target.id,
         speed: stats.projectile_speed,
         damage: stats.damage,
@@ -350,17 +339,16 @@ pub fn Projectile.tick(mut this: Projectile, mut st: zombie_gate.core.GameState,
         .Mortar => {
             let expired = this.flight.tick(delta)
             if expired {
-                this.x = this.target_x
-                this.y = this.target_y
-                this.z = 0.0
+                this.position = this.destination
+                this.height = 0.0
                 this.life = zombie_gate.core.Life.Dead
-                zombie_gate.dynamics.aoe_damage(mut st, this.x, this.y, this.splash_radius, this.damage, 1)
-                zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.BombardExploded, std.f64.round(this.splash_radius).to_i32(), 1, 0, this.x, this.y, 0.0, 0.0)
+                zombie_gate.dynamics.aoe_damage(mut st, this.position.x, this.position.y, this.splash_radius, this.damage, 1)
+                zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.BombardExploded, std.f64.round(this.splash_radius).to_i32(), 1, 0, this.position.x, this.position.y, 0.0, 0.0)
             } else {
                 let progress = this.flight.elapsed_fraction()
-                this.x = this.start_x + (this.target_x - this.start_x) * progress
-                this.y = this.start_y + (this.target_y - this.start_y) * progress
-                this.z = 4.0 * this.arc_height * progress * (1.0 - progress)
+                this.position.x = this.origin.x + (this.destination.x - this.origin.x) * progress
+                this.position.y = this.origin.y + (this.destination.y - this.origin.y) * progress
+                this.height = 4.0 * this.arc_height * progress * (1.0 - progress)
             }
             this
         },
@@ -368,30 +356,28 @@ pub fn Projectile.tick(mut this: Projectile, mut st: zombie_gate.core.GameState,
             let target_index = zombie_gate.dynamics.find_enemy_idx(st, this.target_enemy_id)
             if target_index >= 0 {
                 let target = st.enemies[target_index.to_u64()]
-                this.target_x = target.position.x
-                this.target_y = target.position.y
+                this.destination = target.position
             }
             this.flight.tick(delta)
-            let dx = this.target_x - this.x
-            let dy = this.target_y - this.y
+            let dx = this.destination.x - this.position.x
+            let dy = this.destination.y - this.position.y
             let distance = std.f64.hypot(dx, dy)
             let step = this.speed * delta
             if distance <= step + 8.0 || distance < 0.001 {
-                this.x = this.target_x
-                this.y = this.target_y
-                this.z = 0.0
+                this.position = this.destination
+                this.height = 0.0
                 this.life = zombie_gate.core.Life.Dead
                 if this.kind == ProjectileKind.FrostShard {
-                    zombie_gate.dynamics.aoe_frost(mut st, this.x, this.y, this.splash_radius, this.damage, this.slow_duration, this.slow_factor)
-                    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.FrostBurst, std.f64.round(this.splash_radius).to_i32(), 0, 0, this.x, this.y, 0.0, 0.0)
+                    zombie_gate.dynamics.aoe_frost(mut st, this.position.x, this.position.y, this.splash_radius, this.damage, this.slow_duration, this.slow_factor)
+                    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.FrostBurst, std.f64.round(this.splash_radius).to_i32(), 0, 0, this.position.x, this.position.y, 0.0, 0.0)
                 } else if target_index >= 0 {
                     zombie_gate.dynamics.apply_damage(mut st, target_index.to_u64(), this.damage, 0)
                 }
             } else {
                 let inverse = 1.0 / distance
-                this.x += dx * inverse * step
-                this.y += dy * inverse * step
-                this.z = 0.0
+                this.position.x += dx * inverse * step
+                this.position.y += dy * inverse * step
+                this.height = 0.0
             }
             this
         },
@@ -460,29 +446,26 @@ fn fire_tesla(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, 
 }
 
 fn spawn_shot(mut st: zombie_gate.core.GameState, pad_index: u64, tower: Tower, stats: TowerStats, target: zombie_gate.enemies.Enemy) {
-    let pad_x = zombie_gate.core.PAD_X[pad_index]
-    let pad_y = zombie_gate.core.PAD_Y[pad_index]
-    let angle = std.f64.atan2(target.position.y - pad_y, target.position.x - pad_x)
-    let muzzle_x = pad_x + std.f64.cos(angle) * 26.0
-    let muzzle_y = pad_y + std.f64.sin(angle) * 26.0
+    let angle = std.f64.atan2(target.position.y - tower.position.y, target.position.x - tower.position.x)
+    let muzzle = zombie_gate.core.Position.at(tower.position.x + std.f64.cos(angle) * 26.0, tower.position.y + std.f64.sin(angle) * 26.0)
     if stats.projectile_kind == 3 {
-        zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), 3, tower.level, target.position.x, target.position.y, muzzle_x, muzzle_y)
+        zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), 3, tower.level, target.position.x, target.position.y, muzzle.x, muzzle.y)
         let target_index = zombie_gate.dynamics.find_enemy_idx(st, target.id)
         fire_tesla(mut st, pad_index, tower, stats, target_index)
         return
     }
-    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), stats.projectile_kind, tower.level, target.position.x, target.position.y, muzzle_x, muzzle_y)
+    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), stats.projectile_kind, tower.level, target.position.x, target.position.y, muzzle.x, muzzle.y)
     if st.projectiles.len() >= zombie_gate.core.MAX_PROJECTILES {
         return
     }
     let id = st.next_projectile_id
     st.next_projectile_id += 1
     let projectile = if stats.projectile_kind == 1 {
-        Projectile.mortar(id, pad_index.to_i32(), muzzle_x, muzzle_y, target, stats)
+        Projectile.mortar(id, pad_index.to_i32(), muzzle, target, stats)
     } else if stats.projectile_kind == 2 {
-        Projectile.frost_shard(id, pad_index.to_i32(), muzzle_x, muzzle_y, target, stats)
+        Projectile.frost_shard(id, pad_index.to_i32(), muzzle, target, stats)
     } else {
-        Projectile.bolt(id, pad_index.to_i32(), muzzle_x, muzzle_y, target, stats)
+        Projectile.bolt(id, pad_index.to_i32(), muzzle, target, stats)
     }
     st.projectiles.push(projectile)
 }

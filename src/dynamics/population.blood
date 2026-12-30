@@ -127,7 +127,9 @@ fn spawn_civilian(mut st: zombie_gate.core.GameState, home: u64, slot: u64) -> u
             look_y = FIRE_Y[home]
         }
     }
-    let person = zombie_gate.civilians.Civilian.new(id, role, pose, weapon, variant, is_miedoso, home.to_i32(), slot.to_i32(), home_x, home_y, look_x, look_y)
+    let home_position = zombie_gate.core.Position.at(home_x, home_y)
+    let look_at = zombie_gate.core.Position.at(look_x, look_y)
+    let person = zombie_gate.civilians.Civilian.new(id, role, pose, weapon, variant, is_miedoso, home.to_i32(), slot.to_i32(), home_position, look_at)
     st.civilians.push(person)
     id
 }
@@ -205,7 +207,7 @@ fn lookout_alarm(st: zombie_gate.core.GameState) -> bool {
             let j = 0u64
             while j < st.enemies.len() {
                 let enemy = st.enemies[j]
-                if enemy.is_alive() && zombie_gate.core.squared_distance(lookout.x, lookout.y, enemy.position.x, enemy.position.y) < zombie_gate.civilians.WATCH_DISTANCE_SQUARED {
+                if enemy.is_alive() && lookout.position.within_distance(enemy.position, zombie_gate.civilians.WATCH_RADIUS) {
                     return true
                 }
                 j += 1

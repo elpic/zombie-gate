@@ -28,17 +28,14 @@ pub const REFERENCE_DISTANCE: f64 = 450.0
 pub const SPAWN_HALF_WIDTH: f64 = 665.0
 pub const SPAWN_HALF_HEIGHT: f64 = 400.0
 pub const SEPARATION_RADIUS: f64 = 14.0
-pub const SEPARATION_RADIUS_SQUARED: f64 = 196.0
 // Steering clearance around raised pad platforms (towers) and walled mausoleum crypts.
 pub const PAD_CLEARANCE: f64 = 26.0
 pub const PAD_AVOIDANCE_RADIUS: f64 = 40.0
-pub const PAD_AVOIDANCE_RADIUS_SQUARED: f64 = 1600.0
 pub const CRYPT_COUNT: u64 = 4u64
 pub const CRYPT_X: [f64; 4] = [1021.0, 929.0, 177.0, 262.0]
 pub const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
 pub const CRYPT_CLEARANCE: f64 = 44.0
 pub const CRYPT_AVOIDANCE_RADIUS: f64 = 62.0
-pub const CRYPT_AVOIDANCE_RADIUS_SQUARED: f64 = 3844.0
 
 // ── Domain value types ────────────────────────────────────────────────────────────────────────
 
@@ -99,6 +96,10 @@ pub fn Position.distance_to(this: Position, other: Position) -> f64 {
 
 pub fn Position.offset(this: Position, dx: f64, dy: f64) -> Position {
     Position { x: this.x + dx, y: this.y + dy }
+}
+
+pub fn Position.within_distance(this: Position, other: Position, radius: f64) -> bool {
+    this.squared_distance_to(other) <= radius * radius
 }
 
 /// A direction the entity is facing, in radians.
@@ -236,6 +237,38 @@ pub struct Event {
     pub w: f64,
 }
 
+/// Domain facts published by entities/systems and handled by the game dynamics.
+/// Storing these (plus the seed / input log) lets the same story be replayed later.
+@derive(Copy)
+pub enum DomainEvent {
+    EnemyDefeated { kind_code: i32, position: Position, reward_gold: i32, splits: bool },
+    WallDamaged { wall_segment: i32, wall_kind: i32, damage_tenths: i32, position: Position },
+    WallBreached { wall_segment: i32, wall_kind: i32, position: Position },
+    KeepStruck { enemy_kind: i32, damage: i32, position: Position },
+    VillagerInfected { variant: i32, position: Position, infectivity: f64 },
+    VillagerTurned { variant: i32, position: Position },
+    WaveCleared { wave: i32 },
+}
+
+/// Player intents recorded with the tick they happened on (inputs, not derived state).
+@derive(Copy)
+pub enum PlayerCommand {
+    BuildTower { pad: i32, kind: i32 },
+    UpgradeTower { pad: i32 },
+    SellTower { pad: i32 },
+    StartWave,
+}
+
+@derive(Copy)
+pub struct LoggedCommand {
+    pub tick: u64,
+    pub command: PlayerCommand,
+}
+
+pub const REPLAY_MAGIC: u32 = 0x3152475Au32 // "ZGR1"
+pub const REPLAY_VERSION: u32 = 1u32
+pub const FIXED_STEP_SECONDS: f64 = 0.016667
+
 /// Whole simulation state owned behind the opaque game handle.
 pub struct GameState {
     pub rng: std.rand.Rng,
@@ -263,6 +296,14 @@ pub struct GameState {
     pub next_civilian_id: u32,
     pub next_projectile_id: u32,
     pub boss_spawned: bool,
+    pub tick_count: u64,
+    pub pending_events: Vec<DomainEvent>,
+    pub command_log: Vec<LoggedCommand>,
+}
+
+/// Publishes a domain fact for this tick's dispatcher.
+pub fn publish(mut st: GameState, event: DomainEvent) {
+    st.pending_events.push(event)
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────────────────────
@@ -275,6 +316,10 @@ pub fn squared_distance(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     let dx = ax - bx
     let dy = ay - by
     dx * dx + dy * dy
+}
+
+pub fn within_distance(ax: f64, ay: f64, bx: f64, by: f64, radius: f64) -> bool {
+    squared_distance(ax, ay, bx, by) <= radius * radius
 }
 
 pub fn encode_position(value: f64) -> u32 {

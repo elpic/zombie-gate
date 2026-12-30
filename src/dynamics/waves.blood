@@ -93,5 +93,6 @@ pub fn try_start_wave(mut st: zombie_gate.core.GameState) -> i32 {
     zombie_gate.dynamics.refill_civilians(mut st)
     st.spawn_timer = zombie_gate.core.Timer.starting(0.35)
     zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.WaveStarted, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
+    record_command(mut st, zombie_gate.core.PlayerCommand.StartWave)
     0
 }

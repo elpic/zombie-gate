@@ -14,5 +14,7 @@ Package {
         "start_wave",
         "advance_simulation",
         "capture_snapshot",
+        "save_progress",
+        "load_progress",
     ] }
 }
