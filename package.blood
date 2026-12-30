@@ -3,5 +3,16 @@
 Package {
     name: "zombie-gate"
     entry: "zombie_gate.main"
-    ffi: Ffi { symbols: ["zg_*"] }
+    ffi: Ffi { symbols: [
+        "protocol_version",
+        "new_game",
+        "dispose_game",
+        "restart_game",
+        "build_tower",
+        "upgrade_tower",
+        "sell_tower",
+        "start_wave",
+        "advance_simulation",
+        "capture_snapshot",
+    ] }
 }

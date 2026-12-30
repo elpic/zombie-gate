@@ -4,13 +4,13 @@ namespace zombie_gate;
 test "placing and selling a tower moves gold correctly" {
     let st = new_state(3u64)
     let g0 = st.gold
-    assert place_tower(mut st, 0, 0) == 0
+    assert try_build_tower(mut st, 0, 0) == 0
     assert st.gold == g0 - 70
-    assert place_tower(mut st, 0, 1) == -3
-    assert place_tower(mut st, 99, 0) == -1
-    assert upgrade_tower(mut st, 0) == 0
+    assert try_build_tower(mut st, 0, 1) == -3
+    assert try_build_tower(mut st, 99, 0) == -1
+    assert try_upgrade_tower(mut st, 0) == 0
     assert st.towers[0].level == 2
-    assert sell_tower(mut st, 0) == 0
+    assert try_sell_tower(mut st, 0) == 0
     assert st.towers[0].kind == -1
     assert st.gold > g0 - 70
 }
@@ -18,7 +18,7 @@ test "placing and selling a tower moves gold correctly" {
 test "cannot place without gold" {
     let st = new_state(5u64)
     st.gold = 10
-    assert place_tower(mut st, 1, 3) == -4
+    assert try_build_tower(mut st, 1, 3) == -4
     assert st.towers[1].kind == -1
 }
 
@@ -27,10 +27,10 @@ test "a wave spawns, fights and clears with towers" {
     st.gold = 100000
     let p: i32 = 0
     while p < 12 {
-        assert place_tower(mut st, p, p % 4) == 0
+        assert try_build_tower(mut st, p, p % 4) == 0
         p += 1
     }
-    assert start_wave(mut st) == 0
+    assert try_start_wave(mut st) == 0
     assert st.phase == 1 && st.wave == 1
     let steps: u64 = 0
     while steps < 12000u64 && st.phase == 1 {

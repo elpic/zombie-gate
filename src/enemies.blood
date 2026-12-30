@@ -296,7 +296,7 @@ fn build_wave(mut st: GameState, wave: i32) {
     }
 }
 
-fn start_wave(mut st: GameState) -> i32 {
+fn try_start_wave(mut st: GameState) -> i32 {
     if st.phase != 0 || st.wave >= WAVES {
         return -1
     }

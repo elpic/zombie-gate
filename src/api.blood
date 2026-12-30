@@ -1,16 +1,17 @@
-/// Exported C ABI (WebAssembly / native) and native test entry.
+/// Driving port: the game use-case API the browser adapter calls through the C ABI
+/// (WebAssembly / native). Each function takes an opaque `game` handle.
 namespace zombie_gate;
 
 
-// ── Exported C ABI (WebAssembly / native) ──────────────────────────────────────────────────────
+// ── Driving port (exported use cases) ────────────────────────────────────────────────────────
 
-@export("zg_version")
-pub fn zg_version() -> u32 {
+@export("protocol_version")
+pub fn protocol_version() -> u32 {
     1u32
 }
 
-@export("zg_new")
-pub fn zg_new(seed: u32) -> u64 {
+@export("new_game")
+pub fn new_game(seed: u32) -> u64 {
     let result = std.hot.try_box_new<GameState>(new_state(seed.to_u64()))
     match result {
         .Ok(h) => h,
@@ -18,14 +19,14 @@ pub fn zg_new(seed: u32) -> u64 {
     }
 }
 
-@export("zg_free")
-pub fn zg_free(h: u64) -> i32 {
-    if std.hot.try_box_drop<GameState>(h) { 0 } else { -1 }
+@export("dispose_game")
+pub fn dispose_game(game: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(game) { 0 } else { -1 }
 }
 
-@export("zg_reset")
-pub fn zg_reset(h: u64, seed: u32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+@export("restart_game")
+pub fn restart_game(game: u64, seed: u32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
         reset_state(mut st, seed.to_u64())
         0
     })
@@ -35,10 +36,10 @@ pub fn zg_reset(h: u64, seed: u32) -> i32 {
     }
 }
 
-@export("zg_place")
-pub fn zg_place(h: u64, pad: i32, kind: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
-        place_tower(mut st, pad, kind)
+@export("build_tower")
+pub fn build_tower(game: u64, pad: i32, kind: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
+        try_build_tower(mut st, pad, kind)
     })
     match r {
         .Some(v) => v,
@@ -46,10 +47,10 @@ pub fn zg_place(h: u64, pad: i32, kind: i32) -> i32 {
     }
 }
 
-@export("zg_upgrade")
-pub fn zg_upgrade(h: u64, pad: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
-        upgrade_tower(mut st, pad)
+@export("upgrade_tower")
+pub fn upgrade_tower(game: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
+        try_upgrade_tower(mut st, pad)
     })
     match r {
         .Some(v) => v,
@@ -57,10 +58,10 @@ pub fn zg_upgrade(h: u64, pad: i32) -> i32 {
     }
 }
 
-@export("zg_sell")
-pub fn zg_sell(h: u64, pad: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
-        sell_tower(mut st, pad)
+@export("sell_tower")
+pub fn sell_tower(game: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
+        try_sell_tower(mut st, pad)
     })
     match r {
         .Some(v) => v,
@@ -68,10 +69,10 @@ pub fn zg_sell(h: u64, pad: i32) -> i32 {
     }
 }
 
-@export("zg_start_wave")
-pub fn zg_start_wave(h: u64) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
-        start_wave(mut st)
+@export("start_wave")
+pub fn start_wave(game: u64) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
+        try_start_wave(mut st)
     })
     match r {
         .Some(v) => v,
@@ -79,9 +80,9 @@ pub fn zg_start_wave(h: u64) -> i32 {
     }
 }
 
-@export("zg_step")
-pub fn zg_step(h: u64, dt_ms: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+@export("advance_simulation")
+pub fn advance_simulation(game: u64, dt_ms: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
         step_state(mut st, dt_ms)
     })
     match r {
@@ -90,10 +91,10 @@ pub fn zg_step(h: u64, dt_ms: i32) -> i32 {
     }
 }
 
-@export("zg_snapshot")
-pub fn zg_snapshot(h: u64, mut out: [u8]) -> i32 {
-    let st: GameState = std.hot.box_take<GameState>(h)
-    defer std.hot.box_put<GameState>(h, move st)
+@export("capture_snapshot")
+pub fn capture_snapshot(game: u64, mut out: [u8]) -> i32 {
+    let st: GameState = std.hot.box_take<GameState>(game)
+    defer std.hot.box_put<GameState>(game, move st)
     encode_snapshot(mut st, mut out)
 }
 

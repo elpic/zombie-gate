@@ -4,8 +4,8 @@ namespace zombie_gate;
 test "snapshot encodes magic, entities and events" {
     let st = new_state(9u64)
     st.gold = 10000
-    assert place_tower(mut st, 0, 0) == 0
-    assert start_wave(mut st) == 0
+    assert try_build_tower(mut st, 0, 0) == 0
+    assert try_start_wave(mut st) == 0
     let i: u64 = 0
     while i < 120u64 {
         step_state(mut st, 17)

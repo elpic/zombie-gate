@@ -1701,7 +1701,7 @@ export async function loadZombieModels(base = 'assets/models/', maxAniso = 4) {
 
 // ── Character walk shader + zombie/civilian model factories ──────────────────────────────────
 function installWalkShader(mat, walkU) {
-  mat.customProgramCacheKey = () => 'zg-walk-v1';
+  mat.customProgramCacheKey = () => 'zombie-gate-walk-v1';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, walkU);
     if (!shader.uniforms.uPanic) shader.uniforms.uPanic = { value: 0 };

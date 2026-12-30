@@ -213,11 +213,9 @@ fn compact_projectiles(mut st: GameState) {
     st.projectiles = np
 }
 
-// ── Build commands ───────────────────────────────────────────────────────────────────────────
+// ── Tower commands (return 0 on success, negative error codes on refusal) ────────────────────
 
-// ── Commands ───────────────────────────────────────────────────────────────────────────────────
-
-fn place_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
+fn try_build_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
     if st.phase == 2 || st.phase == 3 { return -6 }
     if pad < 0 || kind < 0 || pad.to_u64() >= PAD_N || kind > 3 { return -1 }
     let u = pad.to_u64()
@@ -231,7 +229,7 @@ fn place_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
     0
 }
 
-fn upgrade_tower(mut st: GameState, pad: i32) -> i32 {
+fn try_upgrade_tower(mut st: GameState, pad: i32) -> i32 {
     if st.phase == 3 { return -6 }
     if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
     let u = pad.to_u64()
@@ -248,7 +246,7 @@ fn upgrade_tower(mut st: GameState, pad: i32) -> i32 {
     0
 }
 
-fn sell_tower(mut st: GameState, pad: i32) -> i32 {
+fn try_sell_tower(mut st: GameState, pad: i32) -> i32 {
     if st.phase == 3 { return -6 }
     if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
     let u = pad.to_u64()

@@ -142,7 +142,7 @@ src/towers.blood          Blood: tower stats/targeting/shots/projectiles, build/
 src/civilians.blood       Blood: camp villagers, castle guards, weapons, panic, huddling, miedoso
 src/simulation.blood      Blood: main tick and fixed-step accumulator
 src/snapshot.blood        Blood: little-endian binary snapshot encoder
-src/api.blood             Blood: exported zg_* C ABI and native entry
+src/api.blood             Blood: driving port (exported use-case C ABI: new_game, build_tower, …) and native entry
 src/*_tests.blood         Blood: native tests grouped by domain (enemies, towers, snapshot, civilians)
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
@@ -159,9 +159,10 @@ web/assets/tex/           generated PNGs (dead forest floor, dirt, cobble, stone
 
 ### Blood → Three.js bridge
 
-The Blood core keeps its state behind an opaque `std.hot` handle. Exports (`zg_new`,
-`zg_reset`, `zg_place`, `zg_upgrade`, `zg_sell`, `zg_start_wave`, `zg_step`, `zg_snapshot`)
-take plain C ABI arguments. Each frame JS decodes a compact little-endian snapshot (HUD
+The Blood core keeps its state behind an opaque `std.hot` handle. The driving port in
+`src/api.blood` exposes meaningful use-case names — `protocol_version`, `new_game`,
+`dispose_game`, `restart_game`, `build_tower`, `upgrade_tower`, `sell_tower`, `start_wave`,
+`advance_simulation`, `capture_snapshot` — taking plain C ABI arguments. Each frame JS decodes a compact little-endian snapshot (HUD
 numbers, 12 tower records, enemies, projectiles, 10 civilians, 16 wall-segment records and
 drained events) and drives the 3D scene: towers/projectiles/zombies are synced by id, wall
 segments swap damage meshes when their state changes, and events spawn muzzle flashes,

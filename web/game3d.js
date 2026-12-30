@@ -109,18 +109,18 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=10').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=11').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
   if (typeof ex.__wasm_call_ctors === 'function') ex.__wasm_call_ctors();
   snapPtr = ex.blood_alloc(SNAP_BYTES, 16) >>> 0;
   gameSeed = (Math.random() * 1e9) >>> 0;
-  handle = ex.zg_new(gameSeed);
+  handle = ex.new_game(gameSeed);
 }
 
 function readSnapshot() {
-  const n = ex.zg_snapshot(handle, snapPtr, SNAP_BYTES);
+  const n = ex.capture_snapshot(handle, snapPtr, SNAP_BYTES);
   if (n <= 0) return null;
   const u = new Uint32Array(memory.buffer, snapPtr, n >>> 2);
   const header = {
@@ -192,7 +192,7 @@ function readSnapshot() {
 
 // ── Commands ──────────────────────────────────────────────────────────────────────────────────
 function cmdPlace(pad, kind) {
-  const rc = ex.zg_place(handle, pad, kind);
+  const rc = ex.build_tower(handle, pad, kind);
   if (rc === 0) return true;
   const msgs = { [-1]: 'Invalid pad', [-3]: 'That pad is occupied', [-4]: 'Not enough gold', [-6]: 'The gate has fallen' };
   toast(msgs[rc] || 'Cannot build there');
@@ -200,7 +200,7 @@ function cmdPlace(pad, kind) {
   return false;
 }
 function cmdUpgrade(pad) {
-  const rc = ex.zg_upgrade(handle, pad);
+  const rc = ex.upgrade_tower(handle, pad);
   if (rc === 0) return true;
   const msgs = { [-2]: 'No tower here', [-4]: 'Not enough gold', [-5]: 'Already max level', [-6]: 'The gate has fallen' };
   toast(msgs[rc] || 'Cannot upgrade');
@@ -208,7 +208,7 @@ function cmdUpgrade(pad) {
   return false;
 }
 function cmdSell(pad) {
-  const rc = ex.zg_sell(handle, pad);
+  const rc = ex.sell_tower(handle, pad);
   if (rc === 0) return true;
   toast('No tower to sell');
   audio.play('error');
@@ -217,7 +217,7 @@ function cmdSell(pad) {
 function cmdStartWave() {
   if (!started || ended || paused || helpOpen || !state) return;
   if (state.header.phase !== 0 || state.header.wave >= WAVES) return;
-  if (ex.zg_start_wave(handle) === 0) waveCleared = false;
+  if (ex.start_wave(handle) === 0) waveCleared = false;
   else audio.play('error');
 }
 
@@ -438,7 +438,7 @@ function clearEffects() {
 function resetGame() {
   const seed = (Math.random() * 1e9) >>> 0;
   gameSeed = seed;
-  ex.zg_reset(handle, seed);
+  ex.restart_game(handle, seed);
   clearEffects();
   if (world) {
     world.clearFx();
@@ -852,7 +852,7 @@ function simulateFrame(dt) {
   simAcc += dt * speed;
   let steps = 0;
   while (simAcc >= 1 / 60 && steps < 10) {
-    ex.zg_step(handle, 17);
+    ex.advance_simulation(handle, 17);
     simAcc -= 1 / 60;
     steps++;
   }
