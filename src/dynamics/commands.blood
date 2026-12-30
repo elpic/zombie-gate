@@ -7,11 +7,18 @@ fn try_build_tower(mut st: zombie_gate.core.GameState, pad: i32, kind: i32) -> i
     let pad_u = pad.to_u64()
     let existing = st.towers[pad_u]
     if existing.is_built() { return -3 }
-    let tower_kind = zombie_gate.towers.TowerKind.from_code(kind + 1)
-    let cost = tower_kind.cost()
+    let at = zombie_gate.core.Position.at(zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u])
+    let tower = match kind {
+        0 => zombie_gate.towers.tower_from_model(zombie_gate.towers.Watchtower {}, 0, at),
+        1 => zombie_gate.towers.tower_from_model(zombie_gate.towers.Bombard {}, 0, at),
+        2 => zombie_gate.towers.tower_from_model(zombie_gate.towers.FrostSpire {}, 0, at),
+        _ => zombie_gate.towers.tower_from_model(zombie_gate.towers.StormCoil {}, 0, at),
+    }
+    let cost = tower.blueprint.base_cost
     if st.gold < cost { return -4 }
     st.gold -= cost
-    st.towers[pad_u] = zombie_gate.towers.Tower.built(tower_kind, cost, zombie_gate.core.Position.at(zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u]))
+    tower.invested_gold = cost
+    st.towers[pad_u] = tower
     zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.TowerBuilt, pad, kind, 1, zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u], 0.0, 0.0)
     record_command(mut st, zombie_gate.core.PlayerCommand.BuildTower { pad: pad, kind: kind })
     0

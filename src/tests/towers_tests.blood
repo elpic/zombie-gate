@@ -59,3 +59,23 @@ test "defeat happens when the gate falls" {
     assert st.phase == zombie_gate.core.GamePhase.Defeat
     assert st.keep_health.current == 0.0
 }
+
+test "each tower kind owns its own stats implementation and blueprint" {
+    let at = zombie_gate.core.Position.at(0.0, 0.0)
+    let watch = zombie_gate.towers.tower_from_model(zombie_gate.towers.Watchtower {}, 70, at)
+    let bombard = zombie_gate.towers.tower_from_model(zombie_gate.towers.Bombard {}, 115, at)
+    let frost = zombie_gate.towers.tower_from_model(zombie_gate.towers.FrostSpire {}, 85, at)
+    let storm = zombie_gate.towers.tower_from_model(zombie_gate.towers.StormCoil {}, 140, at)
+    assert watch.stats().damage == 15.0
+    assert watch.stats().projectile_kind == 0
+    assert bombard.stats().damage == 42.0
+    assert bombard.stats().splash_radius == 58.0
+    assert frost.stats().damage == 6.0
+    assert frost.stats().slow_duration == 2.2
+    assert storm.stats().damage == 28.0
+    assert storm.stats().chain_count == 3
+    assert watch.upgrade_cost() == 60
+    assert bombard.upgrade_cost() == 95
+    assert frost.upgrade_cost() == 70
+    assert storm.upgrade_cost() == 110
+}

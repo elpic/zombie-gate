@@ -185,6 +185,21 @@ roads exist in the world geometry (to the west and south-east gates), using the 
 texture/scale as the courtyard floor. Procedural seeded low-poly mountain ridges frame the
 horizon and change every restart.
 
+### Autonomous actors & tower models
+
+- `zombie_gate.core.Autonomous` trait: `Enemy`, `Civilian`, `Tower` and `Projectile` each implement
+  `advance(mut this, world, index, delta)`; the tick loops just call
+  `Autonomous.advance(...)` for whatever actors are in the list.
+- `zombie_gate.towers.TowerModel` trait with one implementation per kind (`Watchtower`, `Bombard`,
+  `FrostSpire`, `StormCoil`): each owns its `cost`, `upgrade_cost`, `stats(level)` and
+  `blueprint()`; a `Tower` stores its blueprint and answers `stats()`/`upgrade_cost()` from its own
+  fields (no stats switch at runtime).
+- **Culling suspected infected**: each person rolls `PersonTraits { is_miedoso, will_cull_infected }`.
+  A willing healthy villager/guard (not miedoso) who sees an infected neighbour or a dead body
+  within 90 px walks over and puts them down before they rise (new `Condition.Executed`, swings,
+  `VillagerCulled` event, toast "A suspected villager was put down"); unwilling people leave them
+  alone.
+
 ### Event-driven core & replay
 
 - Entities publish **domain events** (`EnemyDefeated`, `WallDamaged`, `WallBreached`, `KeepStruck`,

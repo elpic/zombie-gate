@@ -33,7 +33,7 @@ fn update_towers(mut st: zombie_gate.core.GameState, delta: f64) {
     let pad_index = 0u64
     while pad_index < st.towers.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let tower = st.towers[pad_index]
-        st.towers[pad_index] = tower.tick(mut st, pad_index, delta)
+        st.towers[pad_index] = zombie_gate.core.Autonomous.advance(mut tower, mut st, pad_index, delta)
         pad_index += 1
     }
 }
@@ -42,7 +42,7 @@ fn update_enemies(mut st: zombie_gate.core.GameState, delta: f64) {
     let i = 0u64
     while i < st.enemies.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let enemy = st.enemies[i]
-        st.enemies[i] = enemy.tick(mut st, i, delta)
+        st.enemies[i] = zombie_gate.core.Autonomous.advance(mut enemy, mut st, i, delta)
         i += 1
     }
 }
@@ -51,7 +51,7 @@ fn update_projectiles(mut st: zombie_gate.core.GameState, delta: f64) {
     let i = 0u64
     while i < st.projectiles.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let projectile = st.projectiles[i]
-        st.projectiles[i] = projectile.tick(mut st, delta)
+        st.projectiles[i] = zombie_gate.core.Autonomous.advance(mut projectile, mut st, i, delta)
         i += 1
     }
     compact_projectiles(mut st)

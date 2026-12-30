@@ -1,7 +1,7 @@
 /// Tower kinds, stats, targeting, shots, projectiles and build/sell commands.
 namespace zombie_gate.towers;
 
-// ── Tower kinds & blueprints ─────────────────────────────────────────────────────────────────
+// ── Tower kinds, models & blueprints ─────────────────────────────────────────────────────────
 
 @derive(Copy, Eq)
 pub enum TowerKind {
@@ -32,26 +32,6 @@ pub fn TowerKind.from_code(code: i32) -> TowerKind {
     }
 }
 
-pub fn TowerKind.cost(this: TowerKind) -> i32 {
-    match this {
-        .Watchtower => 70,
-        .Bombard => 115,
-        .FrostSpire => 85,
-        .StormCoil => 140,
-        .Empty => 0,
-    }
-}
-
-pub fn TowerKind.upgrade_cost(this: TowerKind, level: i32) -> i32 {
-    match this {
-        .Watchtower => if level == 1 { 60 } else { 95 },
-        .Bombard => if level == 1 { 95 } else { 150 },
-        .FrostSpire => if level == 1 { 70 } else { 110 },
-        .StormCoil => if level == 1 { 110 } else { 170 },
-        .Empty => 0,
-    }
-}
-
 /// Per-level combat numbers of a tower.
 @derive(Copy)
 pub struct TowerStats {
@@ -66,39 +46,117 @@ pub struct TowerStats {
     pub projectile_speed: f64,
 }
 
-pub fn TowerKind.stats(this: TowerKind, level: i32) -> TowerStats {
-    let clamped_level = if level < 1 { 1 } else { level }
-    let extra = (clamped_level - 1).to_f64()
-    match this {
-        .Watchtower => {
-            let damage = 15.0 * (1.0 + if clamped_level == 2 { 0.55 } else if clamped_level >= 3 { 0.55 + 0.55 * 1.55 } else { 0.0 })
-            let range = 155.0 * (1.0 + 0.08 * extra)
-            let cooldown = 0.62 * (1.0 - 0.10 * extra)
-            TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 620.0 }
-        },
-        .Bombard => {
-            let damage = 42.0 * (if clamped_level == 2 { 1.0 + 0.65 } else if clamped_level >= 3 { 1.0 + 0.65 + 0.75 } else { 1.0 })
-            let range = 170.0 * (1.0 + 0.10 * extra)
-            let cooldown = 1.9 * (1.0 - 0.08 * extra)
-            let splash = 58.0 + 6.0 * extra
-            TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: splash, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 1, projectile_speed: 340.0 }
-        },
-        .FrostSpire => {
-            let damage = 6.0 * (if clamped_level == 2 { 1.5 } else if clamped_level >= 3 { 1.5 * 1.6 } else { 1.0 })
-            let range = 132.0 * (1.0 + 0.08 * extra)
-            let cooldown = 0.95 * (1.0 - 0.08 * extra)
-            let splash = 42.0 + 5.0 * extra
-            let slow_factor = 0.55 - 0.07 * if extra > 2.0 { 2.0 } else { extra }
-            TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: splash, slow_duration: 2.2, slow_factor: slow_factor, chain_count: 1, projectile_kind: 2, projectile_speed: 430.0 }
-        },
-        .StormCoil => {
-            let damage = 28.0 * (if clamped_level == 2 { 1.6 } else if clamped_level >= 3 { 1.6 * 1.6 } else { 1.0 })
-            let range = 148.0 * (1.0 + 0.10 * extra)
-            let cooldown = 1.15 * (1.0 - 0.08 * extra)
-            let chain_count = 3 + (clamped_level - 1)
-            TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: chain_count, projectile_kind: 3, projectile_speed: 0.0 }
-        },
-        .Empty => TowerStats { damage: 0.0, range: 0.0, cooldown: 1.0, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 0.0 },
+pub fn TowerStats.none() -> TowerStats {
+    TowerStats { damage: 0.0, range: 0.0, cooldown: 1.0, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 0.0 }
+}
+
+/// Everything a tower needs to know about its own kind: cost, upgrade prices and per-level stats.
+@derive(Copy)
+pub struct TowerBlueprint {
+    pub kind: TowerKind,
+    pub base_cost: i32,
+    pub upgrade_costs: [i32; 2],
+    pub level_stats: [TowerStats; 3],
+}
+
+/// Each tower kind implements its own stats and blueprint.
+pub trait TowerModel {
+    fn blueprint(this: Self) -> TowerBlueprint
+}
+
+@derive(Copy)
+pub struct Watchtower {}
+@derive(Copy)
+pub struct Bombard {}
+@derive(Copy)
+pub struct FrostSpire {}
+@derive(Copy)
+pub struct StormCoil {}
+
+pub fn Watchtower.cost(this: Watchtower) -> i32 { 70 }
+pub fn Watchtower.upgrade_cost(this: Watchtower, level: i32) -> i32 { if level == 1 { 60 } else { 95 } }
+pub fn Watchtower.stats(this: Watchtower, level: i32) -> TowerStats {
+    let lv = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    let damage = 15.0 * (1.0 + if lv == 2 { 0.55 } else if lv >= 3 { 0.55 + 0.55 * 1.55 } else { 0.0 })
+    let range = 155.0 * (1.0 + 0.08 * extra)
+    let cooldown = 0.62 * (1.0 - 0.10 * extra)
+    TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 0, projectile_speed: 620.0 }
+}
+impl zombie_gate.towers.TowerModel for Watchtower {
+    fn blueprint(this: Watchtower) -> TowerBlueprint {
+        TowerBlueprint { kind: TowerKind.Watchtower, base_cost: this.cost(), upgrade_costs: [this.upgrade_cost(1), this.upgrade_cost(2)], level_stats: [this.stats(1), this.stats(2), this.stats(3)] }
+    }
+}
+
+pub fn Bombard.cost(this: Bombard) -> i32 { 115 }
+pub fn Bombard.upgrade_cost(this: Bombard, level: i32) -> i32 { if level == 1 { 95 } else { 150 } }
+pub fn Bombard.stats(this: Bombard, level: i32) -> TowerStats {
+    let lv = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    let damage = 42.0 * (if lv == 2 { 1.0 + 0.65 } else if lv >= 3 { 1.0 + 0.65 + 0.75 } else { 1.0 })
+    let range = 170.0 * (1.0 + 0.10 * extra)
+    let cooldown = 1.9 * (1.0 - 0.08 * extra)
+    let splash = 58.0 + 6.0 * extra
+    TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: splash, slow_duration: 0.0, slow_factor: 1.0, chain_count: 1, projectile_kind: 1, projectile_speed: 340.0 }
+}
+impl zombie_gate.towers.TowerModel for Bombard {
+    fn blueprint(this: Bombard) -> TowerBlueprint {
+        TowerBlueprint { kind: TowerKind.Bombard, base_cost: this.cost(), upgrade_costs: [this.upgrade_cost(1), this.upgrade_cost(2)], level_stats: [this.stats(1), this.stats(2), this.stats(3)] }
+    }
+}
+
+pub fn FrostSpire.cost(this: FrostSpire) -> i32 { 85 }
+pub fn FrostSpire.upgrade_cost(this: FrostSpire, level: i32) -> i32 { if level == 1 { 70 } else { 110 } }
+pub fn FrostSpire.stats(this: FrostSpire, level: i32) -> TowerStats {
+    let lv = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    let damage = 6.0 * (if lv == 2 { 1.5 } else if lv >= 3 { 1.5 * 1.6 } else { 1.0 })
+    let range = 132.0 * (1.0 + 0.08 * extra)
+    let cooldown = 0.95 * (1.0 - 0.08 * extra)
+    let splash = 42.0 + 5.0 * extra
+    let slow_factor = 0.55 - 0.07 * if extra > 2.0 { 2.0 } else { extra }
+    TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: splash, slow_duration: 2.2, slow_factor: slow_factor, chain_count: 1, projectile_kind: 2, projectile_speed: 430.0 }
+}
+impl zombie_gate.towers.TowerModel for FrostSpire {
+    fn blueprint(this: FrostSpire) -> TowerBlueprint {
+        TowerBlueprint { kind: TowerKind.FrostSpire, base_cost: this.cost(), upgrade_costs: [this.upgrade_cost(1), this.upgrade_cost(2)], level_stats: [this.stats(1), this.stats(2), this.stats(3)] }
+    }
+}
+
+pub fn StormCoil.cost(this: StormCoil) -> i32 { 140 }
+pub fn StormCoil.upgrade_cost(this: StormCoil, level: i32) -> i32 { if level == 1 { 110 } else { 170 } }
+pub fn StormCoil.stats(this: StormCoil, level: i32) -> TowerStats {
+    let lv = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    let damage = 28.0 * (if lv == 2 { 1.6 } else if lv >= 3 { 1.6 * 1.6 } else { 1.0 })
+    let range = 148.0 * (1.0 + 0.10 * extra)
+    let cooldown = 1.15 * (1.0 - 0.08 * extra)
+    let chain_count = 3 + (lv - 1)
+    TowerStats { damage: damage, range: range, cooldown: cooldown, splash_radius: 0.0, slow_duration: 0.0, slow_factor: 1.0, chain_count: chain_count, projectile_kind: 3, projectile_speed: 0.0 }
+}
+impl zombie_gate.towers.TowerModel for StormCoil {
+    fn blueprint(this: StormCoil) -> TowerBlueprint {
+        TowerBlueprint { kind: TowerKind.StormCoil, base_cost: this.cost(), upgrade_costs: [this.upgrade_cost(1), this.upgrade_cost(2)], level_stats: [this.stats(1), this.stats(2), this.stats(3)] }
+    }
+}
+
+pub fn empty_blueprint() -> TowerBlueprint {
+    let zero = TowerStats.none()
+    TowerBlueprint { kind: TowerKind.Empty, base_cost: 0, upgrade_costs: [0, 0], level_stats: [zero, zero, zero] }
+}
+
+pub fn tower_from_model<M: TowerModel>(model: M, gold_spent: i32, at: zombie_gate.core.Position) -> Tower {
+    let blueprint = model.blueprint()
+    Tower {
+        kind: blueprint.kind,
+        level: 1,
+        blueprint: blueprint,
+        position: at,
+        cooldown: zombie_gate.core.Timer.starting(0.2),
+        facing: zombie_gate.core.Heading { radians: -1.5707963 },
+        recoil: 0.0,
+        invested_gold: gold_spent,
     }
 }
 
@@ -117,6 +175,7 @@ pub fn turn_towards(current: f64, desired: f64, max_step: f64) -> f64 {
 pub struct Tower {
     pub kind: TowerKind,
     pub level: i32,
+    pub blueprint: TowerBlueprint,
     pub position: zombie_gate.core.Position,
     pub cooldown: zombie_gate.core.Timer,
     pub facing: zombie_gate.core.Heading,
@@ -128,6 +187,7 @@ pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
     Tower {
         kind: TowerKind.Empty,
         level: 0,
+        blueprint: empty_blueprint(),
         position: at,
         cooldown: zombie_gate.core.Timer.finished(),
         facing: zombie_gate.core.Heading { radians: 0.0 },
@@ -136,28 +196,17 @@ pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
     }
 }
 
-pub fn Tower.built(kind: TowerKind, gold_spent: i32, at: zombie_gate.core.Position) -> Tower {
-    Tower {
-        kind: kind,
-        level: 1,
-        position: at,
-        cooldown: zombie_gate.core.Timer.starting(0.2),
-        facing: zombie_gate.core.Heading { radians: -1.5707963 },
-        recoil: 0.0,
-        invested_gold: gold_spent,
-    }
-}
-
 pub fn Tower.is_built(this: Tower) -> bool {
     this.kind != TowerKind.Empty
 }
 
 pub fn Tower.stats(this: Tower) -> TowerStats {
-    this.kind.stats(this.level)
+    let lv = if this.level < 1 { 1 } else { this.level }
+    if lv >= 3 { this.blueprint.level_stats[2u64] } else { this.blueprint.level_stats[(lv - 1).to_u64()] }
 }
 
 pub fn Tower.upgrade_cost(this: Tower) -> i32 {
-    this.kind.upgrade_cost(this.level)
+    if this.level <= 1 { this.blueprint.upgrade_costs[0u64] } else if this.level == 2 { this.blueprint.upgrade_costs[1u64] } else { 0 }
 }
 
 pub fn Tower.sell_value(this: Tower) -> i32 {
@@ -189,6 +238,12 @@ pub fn Tower.tick(mut this: Tower, mut st: zombie_gate.core.GameState, pad_index
         this.cooldown.tick(delta)
     }
     this
+}
+
+impl zombie_gate.core.Autonomous for Tower {
+    fn advance(mut this: Tower, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Tower {
+        this.tick(mut st, index, delta)
+    }
 }
 
 fn find_target(st: zombie_gate.core.GameState, x: f64, y: f64, range: f64) -> i32 {
@@ -381,6 +436,13 @@ pub fn Projectile.tick(mut this: Projectile, mut st: zombie_gate.core.GameState,
             }
             this
         },
+    }
+}
+
+impl zombie_gate.core.Autonomous for Projectile {
+    fn advance(mut this: Projectile, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Projectile {
+        let _ = index
+        this.tick(mut st, delta)
     }
 }
 

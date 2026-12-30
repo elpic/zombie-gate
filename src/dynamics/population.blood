@@ -81,6 +81,11 @@ fn spawn_civilian(mut st: zombie_gate.core.GameState, home: u64, slot: u64) -> u
     st.next_civilian_id += 1
     let miedoso_roll = st.rng.unit()
     let is_miedoso = miedoso_roll < zombie_gate.civilians.MIEDOSO_CHANCE
+    let cull_roll = st.rng.unit()
+    let traits = zombie_gate.civilians.PersonTraits {
+        is_miedoso: is_miedoso,
+        will_cull_infected: !is_miedoso && cull_roll < zombie_gate.civilians.WILL_CULL_INFECTED_CHANCE,
+    }
     let home_x: f64 = 0.0
     let home_y: f64 = 0.0
     let look_x: f64 = 0.0
@@ -129,7 +134,7 @@ fn spawn_civilian(mut st: zombie_gate.core.GameState, home: u64, slot: u64) -> u
     }
     let home_position = zombie_gate.core.Position.at(home_x, home_y)
     let look_at = zombie_gate.core.Position.at(look_x, look_y)
-    let person = zombie_gate.civilians.Civilian.new(id, role, pose, weapon, variant, is_miedoso, home.to_i32(), slot.to_i32(), home_position, look_at)
+    let person = zombie_gate.civilians.Civilian.new(id, role, pose, weapon, variant, traits, home.to_i32(), slot.to_i32(), home_position, look_at)
     st.civilians.push(person)
     id
 }
@@ -198,35 +203,13 @@ fn compact_civilians(mut st: zombie_gate.core.GameState) {
     st.civilians = kept
 }
 
-/// Does any awake lookout see a zombie within their watch radius?
-fn lookout_alarm(st: zombie_gate.core.GameState) -> bool {
-    let i = 0u64
-    while i < st.civilians.len() {
-        let lookout = st.civilians[i]
-        if lookout.is_healthy() && lookout.role == zombie_gate.civilians.CivilianRole.Lookout {
-            let j = 0u64
-            while j < st.enemies.len() {
-                let enemy = st.enemies[j]
-                if enemy.is_alive() && lookout.position.within_distance(enemy.position, zombie_gate.civilians.WATCH_RADIUS) {
-                    return true
-                }
-                j += 1
-            }
-        }
-        i += 1
-    }
-    false
-}
-
 /// Advance every villager and guard one step, then drop turned records when the list grows.
 pub fn update_civilians(mut st: zombie_gate.core.GameState, delta: f64) {
-    let watcher_alert = lookout_alarm(st)
     let i = 0u64
     while i < st.civilians.len() {
         let person = st.civilians[i]
         if person.is_alive() || person.is_dead_body() {
-            let updated = person.tick(mut st, watcher_alert, delta)
-            st.civilians[i] = updated
+            st.civilians[i] = zombie_gate.core.Autonomous.advance(mut person, mut st, i, delta)
         }
         i += 1
     }

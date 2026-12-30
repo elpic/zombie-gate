@@ -532,6 +532,12 @@ pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.core.GameState, enemy_ind
     this
 }
 
+impl zombie_gate.core.Autonomous for Enemy {
+    fn advance(mut this: Enemy, mut st: zombie_gate.core.GameState, index: u64, delta: f64) -> Enemy {
+        this.tick(mut st, index, delta)
+    }
+}
+
 @derive(Copy)
 struct PreySpot {
     is_present: bool,

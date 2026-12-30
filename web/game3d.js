@@ -31,6 +31,7 @@ let civTurnToastAt = -10;
 let lastScreamAt = -10;
 let lastWallSfxAt = 0;
 let lastWallNumAt = 0;
+let lastCullToastAt = 0;
 const PROGRESS_KEY = 'zombie-gate:progress';
 let replayPtr = 0;
 let saveElapsed = 0;
@@ -43,7 +44,7 @@ const EV = {
   SHOT: 1, HIT: 2, DIE: 3, EXPLOSION: 4, GATE_HIT: 5, WAVE_START: 6, WAVE_CLEAR: 7,
   BUILD: 8, UPGRADE: 9, SELL: 10, LIGHTNING: 11, SPLIT: 12, VICTORY: 13, DEFEAT: 14,
   FROST_BURST: 15, BOSS_ENTER: 16, INFECT: 17, TURN: 18, PANIC: 19, SWING: 20,
-  WALL_BREAK: 21, WALL_HIT: 22,
+  WALL_BREAK: 21, WALL_HIT: 22, VILLAGER_CULLED: 23,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
 
@@ -113,7 +114,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=16').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=18').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -212,7 +213,7 @@ function readSnapshot() {
   for (let i = 0; i < header.civCount; i++) {
     const packed = u[o + 1];
     civilians.push({
-      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1,
+      id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1, willCullInfected: (packed >> 13) & 1,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       distanceWalked: u[o + 5] / 32,
@@ -338,6 +339,15 @@ function handleEvent(ev) {
       if (realTime - lastWallNumAt > 0.16) {
         lastWallNumAt = realTime;
         addText(ev.x, ev.y, 12.6, '-' + Math.round(ev.b / 10), ev.c === 0 ? '#ffd9a0' : '#dfe6f5', 12.5, 0.8);
+      }
+      break;
+    }
+    case EV.VILLAGER_CULLED: {
+      audio.play('hit');
+      addText(ev.x, ev.y, 6.9, 'CULLED', '#ffb066', 11.5, 1.0);
+      if (realTime - lastCullToastAt > 2.5) {
+        lastCullToastAt = realTime;
+        toast('A suspected villager was put down');
       }
       break;
     }

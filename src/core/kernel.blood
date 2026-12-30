@@ -195,6 +195,7 @@ pub enum EventKind {
     VillagerSwung,
     WallBreached,
     WallDamaged,
+    VillagerCulled,
 }
 
 pub fn EventKind.code(this: EventKind) -> i32 {
@@ -221,6 +222,7 @@ pub fn EventKind.code(this: EventKind) -> i32 {
         .VillagerSwung => 20,
         .WallBreached => 21,
         .WallDamaged => 22,
+        .VillagerCulled => 23,
     }
 }
 
@@ -344,4 +346,9 @@ pub fn emit(mut st: GameState, kind: EventKind, subject: i32, value: i32, detail
     if st.events.len() < MAX_EVENTS {
         st.events.push(Event { kind: kind, subject: subject, value: value, detail: detail, x: x, y: y, z: z, w: w })
     }
+}
+
+/// Anything that can advance itself one simulation step, whatever kind of actor it is.
+pub trait Autonomous {
+    fn advance(mut this: Self, mut world: GameState, index: u64, delta: f64) -> Self
 }

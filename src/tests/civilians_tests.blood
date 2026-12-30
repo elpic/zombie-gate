@@ -10,6 +10,7 @@ fn disarm_camp(mut st: zombie_gate.core.GameState) {
     while wi < st.civilians.len() {
         let c = st.civilians[wi]
         c.weapon = zombie_gate.civilians.Weapon.None
+        c.traits.will_cull_infected = false
         st.civilians[wi] = c
         wi += 1
     }
@@ -74,6 +75,13 @@ test "infection timer depends on how virulent the bite is" {
 
 test "lookout raises the alarm while the sleeper sleeps until bitten" {
     let st = new_state(35u64)
+    let pi = 0u64
+    while pi < st.civilians.len() {
+        let c = st.civilians[pi]
+        c.traits.will_cull_infected = false
+        st.civilians[pi] = c
+        pi += 1
+    }
     let watcher = st.civilians[0]
     let sleeper = st.civilians[0]
     let i = 0u64
@@ -266,7 +274,7 @@ test "brave villagers swing clubs and spears and can kill a zombie" {
     while i < st.civilians.len() {
         let c = st.civilians[i]
         if c.id == club_id || c.id == spear_id {
-            c.is_miedoso = false
+            c.traits.is_miedoso = false
             st.civilians[i] = c
         }
         i += 1
@@ -302,7 +310,7 @@ test "castle guards run to the attacked wall segment and fight the zombies there
     let i = 0u64
     while i < st.civilians.len() {
         let c = st.civilians[i]
-        if c.role == zombie_gate.civilians.CivilianRole.CastleGuard { c.is_miedoso = false }
+        if c.role == zombie_gate.civilians.CivilianRole.CastleGuard { c.traits.is_miedoso = false }
         st.civilians[i] = c
         i += 1
     }
@@ -361,14 +369,14 @@ test "miedoso villagers and guards refuse to fight and run instead" {
     while gi < st.civilians.len() {
         let c = st.civilians[gi]
         if c.role != zombie_gate.civilians.CivilianRole.CastleGuard && c.weapon == zombie_gate.civilians.Weapon.Club {
-            club = c
             club_id = c.id
-            c.is_miedoso = true
+            c.traits.is_miedoso = true
             st.civilians[gi] = c
+            club = c
         }
         gi += 1
     }
-    assert club.weapon == zombie_gate.civilians.Weapon.Club && club.is_miedoso
+    assert club.weapon == zombie_gate.civilians.Weapon.Club && club.traits.is_miedoso
     let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, club.position.x + 18.0, club.position.y, 1.0, 0.02)
     assert id != 0u32
     zombie_gate.dynamics.tick(mut st, 0.05)
@@ -405,7 +413,7 @@ test "miedoso villagers and guards refuse to fight and run instead" {
     while gi2 < st2.civilians.len() {
         let c = st2.civilians[gi2]
         if c.id == guard_id {
-            c.is_miedoso = true
+            c.traits.is_miedoso = true
             st2.civilians[gi2] = c
         }
         gi2 += 1
@@ -435,4 +443,132 @@ test "miedoso villagers and guards refuse to fight and run instead" {
         ei2 += 1
     }
     assert !guard_swung
+}
+
+test "willing villagers cull someone who looks infected; unwilling ones leave them be" {
+    // willing killer: sees an infected neighbour and puts them down before they turn
+    let st = new_state(61u64)
+    let pi = 0u64
+    while pi < st.civilians.len() {
+        let c = st.civilians[pi]
+        c.traits.will_cull_infected = false
+        st.civilians[pi] = c
+        pi += 1
+    }
+    let who = st.civilians[0]
+    let infected = st.civilians[1]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == zombie_gate.civilians.CivilianRole.Camper && c.weapon != zombie_gate.civilians.Weapon.None {
+            who = c
+        }
+        i += 1
+    }
+    i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.id != who.id && c.role == zombie_gate.civilians.CivilianRole.Camper && c.weapon == zombie_gate.civilians.Weapon.None {
+            infected = c
+        }
+        i += 1
+    }
+    assert who.id != infected.id
+    i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.id == who.id {
+            c.traits.will_cull_infected = true
+            c.traits.is_miedoso = false
+            c.activity = zombie_gate.civilians.Activity.AtEase
+            c.attack_cooldown = zombie_gate.core.Timer.finished()
+            c.position = infected.position.offset(10.0, 0.0)
+            st.civilians[i] = c
+        }
+        if c.id == infected.id {
+            c.traits.will_cull_infected = false
+            c.traits.is_miedoso = true
+            c.condition = zombie_gate.civilians.Condition.Infected { infection: zombie_gate.civilians.Infection.from_bite(1.0, 0.0) }
+            st.civilians[i] = c
+        }
+        i += 1
+    }
+    zombie_gate.dynamics.tick(mut st, 0.05)
+    let target_after = st.civilians[0]
+    let culled_ev = false
+    i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.id == infected.id { target_after = c }
+        i += 1
+    }
+    assert target_after.is_executed()
+    assert !target_after.is_present()
+    let ei = 0u64
+    while ei < st.events.len() {
+        if st.events[ei].kind == zombie_gate.core.EventKind.VillagerCulled { culled_ev = true }
+        ei += 1
+    }
+    assert culled_ev
+    // no walker ever rises from the culled body
+    let steps = 0u64
+    while steps < 300u64 {
+        zombie_gate.dynamics.tick(mut st, 0.05)
+        steps += 1
+    }
+    let turned = 0u64
+    let e = 0u64
+    while e < st.enemies.len() {
+        if st.enemies[e].is_alive() && st.enemies[e].variant == infected.variant && st.enemies[e].kind == zombie_gate.enemies.EnemyKind.Turned { turned += 1 }
+        e += 1
+    }
+    assert turned == 0u64
+    // unwilling neighbour (will_cull_infected = false) leaves an infected person alone
+    let st2 = new_state(62u64)
+    pi = 0u64
+    while pi < st2.civilians.len() {
+        let c = st2.civilians[pi]
+        c.traits.will_cull_infected = false
+        st2.civilians[pi] = c
+        pi += 1
+    }
+    let watcher = st2.civilians[0]
+    let sick = st2.civilians[1]
+    i = 0u64
+    while i < st2.civilians.len() {
+        let c = st2.civilians[i]
+        if c.role == zombie_gate.civilians.CivilianRole.Camper { watcher = c }
+        i += 1
+    }
+    i = 0u64
+    while i < st2.civilians.len() {
+        let c = st2.civilians[i]
+        if c.id != watcher.id && c.role == zombie_gate.civilians.CivilianRole.Camper { sick = c }
+        i += 1
+    }
+    i = 0u64
+    while i < st2.civilians.len() {
+        let c = st2.civilians[i]
+        if c.id == watcher.id {
+            c.traits.will_cull_infected = false
+            c.traits.is_miedoso = false
+            c.activity = zombie_gate.civilians.Activity.AtEase
+            c.position = sick.position.offset(10.0, 0.0)
+            st2.civilians[i] = c
+        }
+        if c.id == sick.id {
+            c.condition = zombie_gate.civilians.Condition.Infected { infection: zombie_gate.civilians.Infection.from_bite(1.0, 0.0) }
+            st2.civilians[i] = c
+        }
+        i += 1
+    }
+    zombie_gate.dynamics.tick(mut st2, 0.05)
+    let sick_after = st2.civilians[0]
+    i = 0u64
+    while i < st2.civilians.len() {
+        if st2.civilians[i].id == sick.id { sick_after = st2.civilians[i] }
+        i += 1
+    }
+    assert sick_after.is_infected()
+    assert sick_after.is_present()
 }

@@ -24,7 +24,8 @@ fn handle_event(mut st: zombie_gate.core.GameState, event: zombie_gate.core.Doma
                 let spawned: i32 = 0
                 while spawned < 2 {
                     let offset = if spawned == 0 { -14.0 } else { 14.0 }
-                    let new_id = spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, position.x + offset, position.y + 8.0, 0.45, 1.05)
+                    let child_position = position.offset(offset, 8.0)
+                    let new_id = spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, child_position.x, child_position.y, 0.45, 1.05)
                     if new_id != 0u32 {
                         let new_index = st.enemies.len() - 1
                         let child = st.enemies[new_index]
