@@ -1,14 +1,14 @@
 /// Tests: snapshot
-namespace zombie_gate.tests_snapshot;
+namespace zombie_gate.tests.snapshot;
 
 test "snapshot encodes magic, entities and events" {
-    let st = zombie_gate.state.new_state(9u64)
+    let st = zombie_gate.dynamics.new_state(9u64)
     st.gold = 10000
-    assert zombie_gate.towers.try_build_tower(mut st, 0, 0) == 0
-    assert zombie_gate.enemies.try_start_wave(mut st) == 0
+    assert zombie_gate.dynamics.try_build_tower(mut st, 0, 0) == 0
+    assert zombie_gate.dynamics.try_start_wave(mut st) == 0
     let i: u64 = 0
     while i < 120u64 {
-        zombie_gate.simulation.step_state(mut st, 17)
+        zombie_gate.dynamics.step_state(mut st, 17)
         i += 1
     }
     let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
@@ -23,7 +23,7 @@ test "snapshot encodes magic, entities and events" {
 }
 
 test "snapshot carries villagers, traits and variants" {
-    let st = zombie_gate.state.new_state(34u64)
+    let st = zombie_gate.dynamics.new_state(34u64)
     let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
     let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
     let n = zombie_gate.snapshot.encode_snapshot(mut st, mut out)

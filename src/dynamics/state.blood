@@ -1,21 +1,21 @@
 /// GameState lifecycle: reset and initial construction.
-namespace zombie_gate.state;
+namespace zombie_gate.dynamics;
 
-pub fn reset_state(mut st: zombie_gate.GameState, seed: u64) {
+pub fn reset_state(mut st: zombie_gate.core.GameState, seed: u64) {
     st.rng = std.rand.seeded(seed)
     st.seed = seed
     st.elapsed_ms = 0
     st.accumulated_us = 0
-    st.phase = zombie_gate.GamePhase.Preparing
+    st.phase = zombie_gate.core.GamePhase.Preparing
     st.wave = 0
-    st.gold = zombie_gate.START_GOLD
-    st.keep_health = zombie_gate.Health.full(zombie_gate.CASTLE_MAX_HEALTH.to_f64())
+    st.gold = zombie_gate.core.START_GOLD
+    st.keep_health = zombie_gate.core.Health.full(zombie_gate.core.CASTLE_MAX_HEALTH.to_f64())
     st.kills = 0
     st.score = 0
     st.sequence_number = 0
     st.towers.clear()
     let i = 0u64
-    while i < zombie_gate.PAD_COUNT {
+    while i < zombie_gate.core.PAD_COUNT {
         st.towers.push(zombie_gate.towers.Tower.empty())
         i += 1
     }
@@ -26,7 +26,7 @@ pub fn reset_state(mut st: zombie_gate.GameState, seed: u64) {
     st.spawn_queue.clear()
     st.spawn_delays.clear()
     st.spawn_index = 0
-    st.spawn_timer = zombie_gate.Timer.finished()
+    st.spawn_timer = zombie_gate.core.Timer.finished()
     st.next_enemy_id = 1
     st.next_civilian_id = 1
     st.next_projectile_id = 1
@@ -37,19 +37,19 @@ pub fn reset_state(mut st: zombie_gate.GameState, seed: u64) {
         st.wall_segments.push(zombie_gate.walls.WallSegment.build(segment))
         segment += 1
     }
-    zombie_gate.civilians.refill_civilians(mut st)
+    refill_civilians(mut st)
 }
 
-pub fn new_state(seed: u64) -> zombie_gate.GameState {
-    let st = zombie_gate.GameState {
+pub fn new_state(seed: u64) -> zombie_gate.core.GameState {
+    let st = zombie_gate.core.GameState {
         rng: std.rand.seeded(seed),
         seed: seed,
         elapsed_ms: 0,
         accumulated_us: 0,
-        phase: zombie_gate.GamePhase.Preparing,
+        phase: zombie_gate.core.GamePhase.Preparing,
         wave: 0,
-        gold: zombie_gate.START_GOLD,
-        keep_health: zombie_gate.Health.full(zombie_gate.CASTLE_MAX_HEALTH.to_f64()),
+        gold: zombie_gate.core.START_GOLD,
+        keep_health: zombie_gate.core.Health.full(zombie_gate.core.CASTLE_MAX_HEALTH.to_f64()),
         kills: 0,
         score: 0,
         sequence_number: 0,
@@ -62,7 +62,7 @@ pub fn new_state(seed: u64) -> zombie_gate.GameState {
         spawn_queue: Vec.new(),
         spawn_delays: Vec.new(),
         spawn_index: 0,
-        spawn_timer: zombie_gate.Timer.finished(),
+        spawn_timer: zombie_gate.core.Timer.finished(),
         next_enemy_id: 1,
         next_civilian_id: 1,
         next_projectile_id: 1,

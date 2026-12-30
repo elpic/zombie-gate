@@ -1,11 +1,11 @@
 /// Tests: civilians (camp villagers, guards, infection & miedo)
-namespace zombie_gate.tests_civilians;
+namespace zombie_gate.tests.civilians;
 
-fn new_state(seed: u64) -> zombie_gate.GameState {
-    zombie_gate.state.new_state(seed)
+fn new_state(seed: u64) -> zombie_gate.core.GameState {
+    zombie_gate.dynamics.new_state(seed)
 }
 
-fn disarm_camp(mut st: zombie_gate.GameState) {
+fn disarm_camp(mut st: zombie_gate.core.GameState) {
     let wi = 0u64
     while wi < st.civilians.len() {
         let c = st.civilians[wi]
@@ -23,9 +23,9 @@ test "villagers get bitten, die, wait as a corpse and rise as walkers" {
     assert c0.is_healthy()
     assert c0.activity == zombie_gate.civilians.Activity.AtEase
     // spawn a walker right on top of the first villager
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, c0.x + 3.0, c0.y, 470.0, 420.0, 1.0, 1.0)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, c0.x + 3.0, c0.y, 470.0, 420.0, 1.0, 1.0)
     assert id != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let c1 = st.civilians[0]
     assert c1.is_infected()
     let timer = c1.condition_timer()
@@ -36,7 +36,7 @@ test "villagers get bitten, die, wait as a corpse and rise as walkers" {
     let steps = 0u64
     let saw_dead_body = false
     while steps < 500u64 && !st.civilians[0].is_turned() {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps += 1
         if st.civilians[0].is_dead_body() { saw_dead_body = true }
     }
@@ -60,10 +60,10 @@ test "infection timer depends on how virulent the bite is" {
     let a = st.civilians[0]
     let b = st.civilians[1]
     // weak bite: Shambler infectivity 1.0; vicious bite: Gatebreaker infectivity 2.4
-    let weak = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, a.x + 3.0, a.y, 470.0, 420.0, 1.0, 0.01)
-    let strong = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Gatebreaker, b.x + 3.0, b.y, 470.0, 420.0, 1.0, 0.01)
+    let weak = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, a.x + 3.0, a.y, 470.0, 420.0, 1.0, 0.01)
+    let strong = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Gatebreaker, b.x + 3.0, b.y, 470.0, 420.0, 1.0, 0.01)
     assert weak != 0u32 && strong != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let a_infected = st.civilians[0]
     let b_infected = st.civilians[1]
     assert a_infected.is_infected() && b_infected.is_infected()
@@ -86,9 +86,9 @@ test "lookout raises the alarm while the sleeper sleeps until bitten" {
     assert watcher.role == zombie_gate.civilians.CivilianRole.Lookout && sleeper.role == zombie_gate.civilians.CivilianRole.Sleeper
     assert watcher.id != sleeper.id
     // a zombie 78 px north of the lookout: only the lookout notices at first, but his shout panics the camp
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, watcher.x, watcher.y + 78.0, 640.0, 350.0, 1.0, 0.5)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, watcher.x, watcher.y + 78.0, 640.0, 350.0, 1.0, 0.5)
     assert id != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let watcher2 = st.civilians[0]
     let sleeper2 = st.civilians[0]
     let fleeing = 0u64
@@ -106,18 +106,18 @@ test "lookout raises the alarm while the sleeper sleeps until bitten" {
     let panic_ev = false
     let ei = 0u64
     while ei < st.events.len() {
-        if st.events[ei].kind == zombie_gate.EventKind.VillagerPanicked { panic_ev = true }
+        if st.events[ei].kind == zombie_gate.core.EventKind.VillagerPanicked { panic_ev = true }
         ei += 1
     }
     assert panic_ev
     // the sleeper is caught right where he lies and turns
-    let id2 = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, sleeper2.x + 3.0, sleeper2.y, 640.0, 350.0, 1.0, 0.5)
+    let id2 = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, sleeper2.x + 3.0, sleeper2.y, 640.0, 350.0, 1.0, 0.5)
     assert id2 != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let steps = 0u64
     let sleeper_turned = false
     while steps < 500u64 && !sleeper_turned {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps += 1
         let k = 0u64
         while k < st.civilians.len() {
@@ -148,13 +148,13 @@ test "zombies go for the sleeping villager before marching on the castle" {
         i += 1
     }
     assert sleeper.role == zombie_gate.civilians.CivilianRole.Sleeper
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 1200.0, 120.0, 640.0, 350.0, 1.0, 2.0)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 1200.0, 120.0, 640.0, 350.0, 1.0, 2.0)
     assert id != 0u32
     let steps = 0u64
     let turned = false
     let damaged = false
     while steps < 1600u64 && !turned {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps += 1
         if st.keep_health.current < 1000.0 { damaged = true }
         let k = 0u64
@@ -168,11 +168,11 @@ test "zombies go for the sleeping villager before marching on the castle" {
     assert !damaged
     // with nobody left outside, a walker goes for the castle wall again
     st.civilians.clear()
-    let id2 = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 900.0, 350.0, 640.0 + zombie_gate.WALL_FACE, 350.0, 1.0, 3.0)
+    let id2 = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 900.0, 350.0, 640.0 + zombie_gate.core.WALL_FACE, 350.0, 1.0, 3.0)
     assert id2 != 0u32
     let steps2 = 0u64
     while steps2 < 3000u64 && st.keep_health.current == 1000.0 {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps2 += 1
     }
     assert st.keep_health.current < 1000.0
@@ -188,9 +188,9 @@ test "panicked villagers huddle in fear before cautiously returning" {
         i += 1
     }
     // a slow zombie just beside the lookout: the camp panics
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, watcher.x + 60.0, watcher.y + 10.0, 640.0, 350.0, 1.0, 0.1)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, watcher.x + 60.0, watcher.y + 10.0, 640.0, 350.0, 1.0, 0.1)
     assert id != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let fled = 0u64
     let i2 = 0u64
     while i2 < st.civilians.len() {
@@ -201,9 +201,9 @@ test "panicked villagers huddle in fear before cautiously returning" {
     assert fled >= 5u64
     // the zombie is gone: they stop running and huddle where they are, away from home
     let e0 = st.enemies[0]
-    e0.life = zombie_gate.Life.Dead
+    e0.life = zombie_gate.core.Life.Dead
     st.enemies[0] = e0
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let huddled = 0u64
     let moved = 0u64
     let i3 = 0u64
@@ -211,7 +211,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
         let c = st.civilians[i3]
         if c.role != zombie_gate.civilians.CivilianRole.CastleGuard && c.activity == zombie_gate.civilians.Activity.Huddled {
             huddled += 1
-            if zombie_gate.squared_distance(c.x, c.y, c.home_x, c.home_y) > 4.0 { moved += 1 }
+            if zombie_gate.core.squared_distance(c.x, c.y, c.home_x, c.home_y) > 4.0 { moved += 1 }
         }
         i3 += 1
     }
@@ -220,7 +220,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
     // after a few seconds they are still huddled (no instant return)
     let t1 = 0u64
     while t1 < 60u64 {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         t1 += 1
     }
     let still = 0u64
@@ -234,7 +234,7 @@ test "panicked villagers huddle in fear before cautiously returning" {
     // after the long calm they cautiously walk back
     let t2 = 0u64
     while t2 < 340u64 {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         t2 += 1
     }
     let back = 0u64
@@ -272,12 +272,12 @@ test "brave villagers swing clubs and spears and can kill a zombie" {
         i += 1
     }
     // a weakened walker right in front of the club villager
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, club.x + 14.0, club.y, 640.0, 350.0, 0.25, 0.6)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, club.x + 14.0, club.y, 640.0, 350.0, 0.25, 0.6)
     assert id != 0u32
     let steps = 0u64
     let killed = false
     while steps < 300u64 && !killed {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps += 1
         let k = 0u64
         while k < st.enemies.len() {
@@ -290,7 +290,7 @@ test "brave villagers swing clubs and spears and can kill a zombie" {
     let swung = false
     let ei = 0u64
     while ei < st.events.len() {
-        if st.events[ei].kind == zombie_gate.EventKind.VillagerSwung { swung = true }
+        if st.events[ei].kind == zombie_gate.core.EventKind.VillagerSwung { swung = true }
         ei += 1
     }
     assert swung
@@ -315,27 +315,27 @@ test "castle guards run to the attacked wall segment and fight the zombies there
     }
     assert east.role == zombie_gate.civilians.CivilianRole.CastleGuard && east.weapon == zombie_gate.civilians.Weapon.Staff
     // a weak slow walker heading for the east wall (angle 0)
-    let gx = zombie_gate.CASTLE_X + zombie_gate.WALL_FACE
-    let gy = zombie_gate.CASTLE_Y
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.CASTLE_X + 238.0, zombie_gate.CASTLE_Y, gx, gy, 0.45, 0.9)
+    let gx = zombie_gate.core.CASTLE_X + zombie_gate.core.WALL_FACE
+    let gy = zombie_gate.core.CASTLE_Y
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 238.0, zombie_gate.core.CASTLE_Y, gx, gy, 0.45, 0.9)
     assert id != 0u32
-    let start_distance = zombie_gate.squared_distance(east.x, east.y, gx, gy)
+    let start_distance = zombie_gate.core.squared_distance(east.x, east.y, gx, gy)
     let steps = 0u64
     let fought = false
     let moved = false
     let killed = false
     let hit_enemy = false
     while steps < 500u64 && !killed {
-        zombie_gate.simulation.tick(mut st, 0.05)
+        zombie_gate.dynamics.tick(mut st, 0.05)
         steps += 1
         let ci = 0u64
         while ci < st.civilians.len() {
             let c = st.civilians[ci]
             if c.role == zombie_gate.civilians.CivilianRole.CastleGuard && c.slot == 1 {
                 if c.activity == zombie_gate.civilians.Activity.Fighting { fought = true }
-                let r = std.f64.hypot(c.x - zombie_gate.CASTLE_X, c.y - zombie_gate.CASTLE_Y)
+                let r = std.f64.hypot(c.x - zombie_gate.core.CASTLE_X, c.y - zombie_gate.core.CASTLE_Y)
                 assert r <= zombie_gate.civilians.GUARD_MAX_RADIUS + 1.0 && r >= zombie_gate.civilians.GUARD_MIN_RADIUS - 1.0
-                if zombie_gate.squared_distance(c.x, c.y, gx, gy) < start_distance { moved = true }
+                if zombie_gate.core.squared_distance(c.x, c.y, gx, gy) < start_distance { moved = true }
             }
             ci += 1
         }
@@ -369,9 +369,9 @@ test "miedoso villagers and guards refuse to fight and run instead" {
         gi += 1
     }
     assert club.weapon == zombie_gate.civilians.Weapon.Club && club.is_miedoso
-    let id = zombie_gate.enemies.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, club.x + 18.0, club.y, 640.0, 350.0, 1.0, 0.02)
+    let id = zombie_gate.dynamics.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, club.x + 18.0, club.y, 640.0, 350.0, 1.0, 0.02)
     assert id != 0u32
-    zombie_gate.simulation.tick(mut st, 0.05)
+    zombie_gate.dynamics.tick(mut st, 0.05)
     let c2 = st.civilians[6]
     gi = 0u64
     while gi < st.civilians.len() {
@@ -382,7 +382,7 @@ test "miedoso villagers and guards refuse to fight and run instead" {
     let swung = false
     let ei = 0u64
     while ei < st.events.len() {
-        if st.events[ei].kind == zombie_gate.EventKind.VillagerSwung && st.events[ei].subject == club_id.to_i32() { swung = true }
+        if st.events[ei].kind == zombie_gate.core.EventKind.VillagerSwung && st.events[ei].subject == club_id.to_i32() { swung = true }
         ei += 1
     }
     assert !swung
@@ -411,13 +411,13 @@ test "miedoso villagers and guards refuse to fight and run instead" {
         gi2 += 1
     }
     // healthy zombie right in front of the guard (inside the courtyard)
-    let bid = zombie_gate.enemies.spawn_enemy_at(mut st2, zombie_gate.enemies.EnemyKind.Shambler, guard.x + 24.0, guard.y, 640.0, 350.0, 1.0, 0.02)
+    let bid = zombie_gate.dynamics.spawn_enemy_at(mut st2, zombie_gate.enemies.EnemyKind.Shambler, guard.x + 24.0, guard.y, 640.0, 350.0, 1.0, 0.02)
     assert bid != 0u32
     let health_before = st2.enemies[0].health.current
     let steps = 0u64
     let bolted = false
     while steps < 12u64 {
-        zombie_gate.simulation.tick(mut st2, 0.05)
+        zombie_gate.dynamics.tick(mut st2, 0.05)
         steps += 1
         let ci = 0u64
         while ci < st2.civilians.len() {
@@ -431,7 +431,7 @@ test "miedoso villagers and guards refuse to fight and run instead" {
     let guard_swung = false
     let ei2 = 0u64
     while ei2 < st2.events.len() {
-        if st2.events[ei2].kind == zombie_gate.EventKind.VillagerSwung && st2.events[ei2].subject == guard_id.to_i32() { guard_swung = true }
+        if st2.events[ei2].kind == zombie_gate.core.EventKind.VillagerSwung && st2.events[ei2].subject == guard_id.to_i32() { guard_swung = true }
         ei2 += 1
     }
     assert !guard_swung

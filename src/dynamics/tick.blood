@@ -1,9 +1,9 @@
 /// Main simulation tick and fixed-step accumulator. Objects advance themselves; the tick only
 /// sequences spawning, towers, enemies, civilians, projectiles and the wave-clear check.
-namespace zombie_gate.simulation;
+namespace zombie_gate.dynamics;
 
-fn spawn_from_queue(mut st: zombie_gate.GameState, delta: f64) {
-    if st.phase != zombie_gate.GamePhase.WaveInProgress {
+fn spawn_from_queue(mut st: zombie_gate.core.GameState, delta: f64) {
+    if st.phase != zombie_gate.core.GamePhase.WaveInProgress {
         return
     }
     if st.spawn_index >= st.spawn_queue.len() {
@@ -16,49 +16,49 @@ fn spawn_from_queue(mut st: zombie_gate.GameState, delta: f64) {
         }
     }
     let kind = st.spawn_queue[st.spawn_index]
-    let new_id = zombie_gate.enemies.spawn_wave_enemy(mut st, kind)
+    let new_id = spawn_wave_enemy(mut st, kind)
     if new_id != 0u32 && kind == zombie_gate.enemies.EnemyKind.Gatebreaker {
         st.boss_spawned = true
-        zombie_gate.emit(mut st, zombie_gate.EventKind.BossEntered, 4, 0, 0, 0.0, 0.0, 0.0, 0.0)
+        zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.BossEntered, 4, 0, 0, 0.0, 0.0, 0.0, 0.0)
     }
     st.spawn_index += 1
     if st.spawn_index < st.spawn_delays.len() {
-        st.spawn_timer = zombie_gate.Timer.starting(st.spawn_delays[st.spawn_index])
+        st.spawn_timer = zombie_gate.core.Timer.starting(st.spawn_delays[st.spawn_index])
     } else {
-        st.spawn_timer = zombie_gate.Timer.starting(999.0)
+        st.spawn_timer = zombie_gate.core.Timer.starting(999.0)
     }
 }
 
-fn update_towers(mut st: zombie_gate.GameState, delta: f64) {
+fn update_towers(mut st: zombie_gate.core.GameState, delta: f64) {
     let pad_index = 0u64
-    while pad_index < st.towers.len() && st.phase != zombie_gate.GamePhase.Defeat {
+    while pad_index < st.towers.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let tower = st.towers[pad_index]
         st.towers[pad_index] = tower.tick(mut st, pad_index, delta)
         pad_index += 1
     }
 }
 
-fn update_enemies(mut st: zombie_gate.GameState, delta: f64) {
+fn update_enemies(mut st: zombie_gate.core.GameState, delta: f64) {
     let i = 0u64
-    while i < st.enemies.len() && st.phase != zombie_gate.GamePhase.Defeat {
+    while i < st.enemies.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let enemy = st.enemies[i]
         st.enemies[i] = enemy.tick(mut st, i, delta)
         i += 1
     }
 }
 
-fn update_projectiles(mut st: zombie_gate.GameState, delta: f64) {
+fn update_projectiles(mut st: zombie_gate.core.GameState, delta: f64) {
     let i = 0u64
-    while i < st.projectiles.len() && st.phase != zombie_gate.GamePhase.Defeat {
+    while i < st.projectiles.len() && st.phase != zombie_gate.core.GamePhase.Defeat {
         let projectile = st.projectiles[i]
         st.projectiles[i] = projectile.tick(mut st, delta)
         i += 1
     }
-    zombie_gate.towers.compact_projectiles(mut st)
+    compact_projectiles(mut st)
 }
 
-fn update_wave_state(mut st: zombie_gate.GameState) {
-    if st.phase != zombie_gate.GamePhase.WaveInProgress {
+fn update_wave_state(mut st: zombie_gate.core.GameState) {
+    if st.phase != zombie_gate.core.GamePhase.WaveInProgress {
         return
     }
     if st.spawn_index < st.spawn_queue.len() {
@@ -78,30 +78,30 @@ fn update_wave_state(mut st: zombie_gate.GameState) {
     }
     let bonus = 35 + st.wave * 5
     st.gold += bonus
-    zombie_gate.emit(mut st, zombie_gate.EventKind.WaveCleared, st.wave, bonus, 0, 0.0, 0.0, 0.0, 0.0)
-    if st.wave >= zombie_gate.WAVE_COUNT {
-        st.phase = zombie_gate.GamePhase.Victory
-        zombie_gate.emit(mut st, zombie_gate.EventKind.Victory, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+    zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.WaveCleared, st.wave, bonus, 0, 0.0, 0.0, 0.0, 0.0)
+    if st.wave >= zombie_gate.core.WAVE_COUNT {
+        st.phase = zombie_gate.core.GamePhase.Victory
+        zombie_gate.core.emit(mut st, zombie_gate.core.EventKind.Victory, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
     } else {
-        st.phase = zombie_gate.GamePhase.Preparing
+        st.phase = zombie_gate.core.GamePhase.Preparing
     }
 }
 
-pub fn tick(mut st: zombie_gate.GameState, delta: f64) {
-    if st.phase == zombie_gate.GamePhase.Victory || st.phase == zombie_gate.GamePhase.Defeat {
+pub fn tick(mut st: zombie_gate.core.GameState, delta: f64) {
+    if st.phase == zombie_gate.core.GamePhase.Victory || st.phase == zombie_gate.core.GamePhase.Defeat {
         return
     }
     spawn_from_queue(mut st, delta)
     update_towers(mut st, delta)
     update_enemies(mut st, delta)
-    if st.phase != zombie_gate.GamePhase.Defeat {
-        zombie_gate.civilians.update_civilians(mut st, delta)
+    if st.phase != zombie_gate.core.GamePhase.Defeat {
+        update_civilians(mut st, delta)
     }
     update_projectiles(mut st, delta)
     update_wave_state(mut st)
 }
 
-pub fn step_state(mut st: zombie_gate.GameState, delta_ms: i32) -> i32 {
+pub fn step_state(mut st: zombie_gate.core.GameState, delta_ms: i32) -> i32 {
     if delta_ms <= 0 {
         return 0
     }

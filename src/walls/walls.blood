@@ -37,8 +37,8 @@ pub fn WallKind.maximum_health(this: WallKind) -> f64 {
 @derive(Copy)
 pub struct WallSegment {
     pub kind: WallKind,
-    pub health: zombie_gate.Health,
-    pub life: zombie_gate.Life,
+    pub health: zombie_gate.core.Health,
+    pub life: zombie_gate.core.Life,
 }
 
 /// Even wall indices are timber gates; odd indices are stone-block walls.
@@ -46,13 +46,13 @@ pub fn WallSegment.build(segment_index: u64) -> WallSegment {
     let kind = if segment_index % 2u64 == 0u64 { WallKind.TimberGate } else { WallKind.StoneWall }
     WallSegment {
         kind: kind,
-        health: zombie_gate.Health.full(kind.maximum_health()),
-        life: zombie_gate.Life.Alive,
+        health: zombie_gate.core.Health.full(kind.maximum_health()),
+        life: zombie_gate.core.Life.Alive,
     }
 }
 
 pub fn WallSegment.is_standing(this: WallSegment) -> bool {
-    this.life == zombie_gate.Life.Alive && !this.health.is_depleted()
+    this.life == zombie_gate.core.Life.Alive && !this.health.is_depleted()
 }
 
 /// Applies damage to the segment; returns true if this hit just breached it.
@@ -62,7 +62,7 @@ pub fn WallSegment.take_damage(mut this: WallSegment, amount: f64) -> bool {
     }
     this.health.damage(amount)
     if this.health.is_depleted() {
-        this.life = zombie_gate.Life.Dead
+        this.life = zombie_gate.core.Life.Dead
         return true
     }
     false
@@ -79,14 +79,14 @@ pub fn WallSegment.damage_stage(this: WallSegment) -> i32 {
 pub fn wall_contact_radius(angle: f64) -> f64 {
     let cosine = std.f64.cos(angle * 4.0)
     let absolute = if cosine < 0.0 { -cosine } else { cosine }
-    let blend = (absolute - zombie_gate.GATE_COSINE_MINIMUM) / (1.0 - zombie_gate.GATE_COSINE_MINIMUM)
+    let blend = (absolute - zombie_gate.core.GATE_COSINE_MINIMUM) / (1.0 - zombie_gate.core.GATE_COSINE_MINIMUM)
     let gate_weight = if blend < 0.0 { 0.0 } else if blend > 1.0 { 1.0 } else { blend }
-    zombie_gate.WALL_FACE + (zombie_gate.GATE_FACE - zombie_gate.WALL_FACE) * gate_weight
+    zombie_gate.core.WALL_FACE + (zombie_gate.core.GATE_FACE - zombie_gate.core.WALL_FACE) * gate_weight
 }
 
 /// The wall segment index a zombie aims at when marching toward a goal point on the wall.
 pub fn wall_segment_index(goal_x: f64, goal_y: f64) -> i32 {
-    let angle = std.f64.atan2(goal_y - zombie_gate.CASTLE_Y, goal_x - zombie_gate.CASTLE_X)
+    let angle = std.f64.atan2(goal_y - zombie_gate.core.CASTLE_Y, goal_x - zombie_gate.core.CASTLE_X)
     let normalized = if angle < 0.0 { angle + 6.283185307179586 } else { angle }
     (std.f64.round(normalized / SEGMENT_ANGLE).to_u64() % SEGMENT_COUNT).to_i32()
 }

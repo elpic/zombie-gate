@@ -134,16 +134,20 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/core.blood            namespace zombie_gate: kernel constants, Health/Timer/Life, GamePhase, EventKind/Event, GameState, math/encoding helpers
-src/state.blood           namespace zombie_gate.state: GameState reset and construction
-src/enemies.blood         namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy.spawn/tick/apply_hit, damage, waves
-src/walls.blood           namespace zombie_gate.walls: WallKind, WallSegment.build/take_damage/damage_stage, contact radius
-src/towers.blood          namespace zombie_gate.towers: TowerKind/Tower/Projectile + stats, tick, targeting, shots, build/upgrade/sell
-src/civilians.blood       namespace zombie_gate.civilians: Weapon/Activity/Condition/Infection, Civilian.for_slot/tick + guard/flee/fight helpers
-src/simulation.blood      namespace zombie_gate.simulation: short orchestrating tick and fixed-step accumulator
-src/snapshot.blood        namespace zombie_gate.snapshot: little-endian binary snapshot encoder
-src/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …) and native main
-src/*_tests.blood         native tests grouped by domain in zombie_gate.tests_* namespaces
+src/core/kernel.blood          namespace zombie_gate.core: constants, Health/Timer/Life, GamePhase, EventKind/Event, GameState, helpers
+src/walls/walls.blood         namespace zombie_gate.walls: WallKind, WallSegment.build/take_damage/damage_stage, wall geometry
+src/enemies/enemies.blood     namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy entity (spawn/tick/apply_hit/slow)
+src/towers/towers.blood       namespace zombie_gate.towers: TowerKind/Tower/Projectile entities, stats, tower & projectile tick
+src/civilians/civilians.blood namespace zombie_gate.civilians: Civilian entity (Condition/Infection, goals, threat perception, fight/flee methods)
+src/dynamics/state.blood      namespace zombie_gate.dynamics: GameState reset & construction
+src/dynamics/population.blood namespace zombie_gate.dynamics: spawn layout tables, civilian/guard spawning, refill, roster updates, zombie spawning
+src/dynamics/combat.blood     namespace zombie_gate.dynamics: enemy lookup, damage/slow, area frost & feeding
+src/dynamics/waves.blood      namespace zombie_gate.dynamics: wave composition, shuffle, start wave
+src/dynamics/commands.blood   namespace zombie_gate.dynamics: build / upgrade / sell tower commands
+src/dynamics/tick.blood       namespace zombie_gate.dynamics: orchestrating tick & fixed-step accumulator
+src/snapshot/snapshot.blood   namespace zombie_gate.snapshot: little-endian binary snapshot encoder
+src/api/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …) and native main
+src/tests/*_tests.blood       native tests in zombie_gate.tests.* namespaces
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
 web/world3d.js            Three.js world: procedural castle/terrain/props, towers, GLB zombie characters
@@ -160,7 +164,7 @@ web/assets/tex/           generated PNGs (dead forest floor, dirt, cobble, stone
 ### Blood → Three.js bridge
 
 The Blood core keeps its state behind an opaque `std.hot` handle. The driving port in
-`src/api.blood` exposes meaningful use-case names — `protocol_version`, `new_game`,
+`src/api/api.blood` exposes meaningful use-case names — `protocol_version`, `new_game`,
 `dispose_game`, `restart_game`, `build_tower`, `upgrade_tower`, `sell_tower`, `start_wave`,
 `advance_simulation`, `capture_snapshot` — taking plain C ABI arguments. Each frame JS decodes a compact little-endian snapshot (HUD
 numbers, 12 tower records, enemies, projectiles, 10 civilians, 16 wall-segment records and

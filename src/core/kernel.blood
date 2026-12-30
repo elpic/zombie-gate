@@ -1,7 +1,7 @@
 /// Zombie Gate — tower defence simulation core.
 /// Runs natively for tests and compiles to a freestanding `wasm32-unknown-unknown` cdylib for the
 /// browser renderer through the driving-port C ABI in `api.blood` and a little-endian binary snapshot.
-namespace zombie_gate;
+namespace zombie_gate.core;
 
 // ── Layout constants (kept in sync with web/config.js) ────────────────────────────────────────
 
