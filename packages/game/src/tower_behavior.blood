@@ -1,0 +1,151 @@
+namespace zombie_gate.game;
+
+pub fn turn_towards(current: f64, desired: f64, max_step: f64) -> f64 {
+    let pi = 3.141592653589793
+    let difference = desired - current
+    while difference > pi { difference -= 6.283185307179586 }
+    while difference < -pi { difference += 6.283185307179586 }
+    if difference > max_step { difference = max_step } else if difference < -max_step { difference = -max_step }
+    current + difference
+}
+
+/// One simulation step for this tower: recoil, target acquisition, aiming and firing.
+fn tower_tick(mut this: zombie_gate.towers.Tower, mut st: GameState, pad_index: u64, delta: f64) -> zombie_gate.towers.Tower {
+    if !this.is_built() {
+        return this
+    }
+    if this.recoil > 0.0 {
+        this.recoil -= delta
+        if this.recoil < 0.0 { this.recoil = 0.0 }
+    }
+    let stats = this.stats()
+    let target_index = find_target(st, this.position.x, this.position.y, stats.range)
+    if target_index >= 0 {
+        let target = st.enemies[target_index.to_u64()]
+        let desired_angle = std.f64.atan2(target.position.y - this.position.y, target.position.x - this.position.x)
+        this.facing = zombie_gate.core.Heading { radians: turn_towards(this.facing.radians, desired_angle, delta * 8.0) }
+        if !this.cooldown.is_running() {
+            this.cooldown = zombie_gate.core.Timer.starting(stats.cooldown)
+            this.recoil = 0.26
+            spawn_shot(mut st, pad_index, this, stats, target)
+        }
+    }
+    if this.cooldown.is_running() {
+        this.cooldown.tick(delta)
+    }
+    this
+}
+
+impl Autonomous for zombie_gate.towers.Tower {
+    fn advance(mut this: zombie_gate.towers.Tower, mut st: GameState, index: u64, delta: f64) -> zombie_gate.towers.Tower {
+        tower_tick(mut this, mut st, index, delta)
+    }
+}
+
+fn find_target(st: GameState, x: f64, y: f64, range: f64) -> i32 {
+    let range_squared = range * range
+    let best: i32 = -1
+    let best_castle_distance = 1.0e18
+    let i = 0u64
+    let count = st.enemies.len()
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() {
+            let distance_squared = zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y)
+            // intruders inside the walls are in range of every tower: the keep is the last defence
+            if distance_squared <= range_squared || enemy.is_inside_walls() {
+                let castle_distance = zombie_gate.core.squared_distance(enemy.position.x, enemy.position.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
+                if best < 0 || castle_distance < best_castle_distance {
+                    best = i.to_i32()
+                    best_castle_distance = castle_distance
+                }
+            }
+        }
+        i += 1
+    }
+    best
+}
+
+fn fire_tesla(mut st: GameState, pad_index: u64, tower: zombie_gate.towers.Tower, stats: zombie_gate.towers.TowerStats, target_index: i32) {
+    let pad_x = zombie_gate.core.PAD_X[pad_index]
+    let pad_y = zombie_gate.core.PAD_Y[pad_index]
+    let hit_ids: [u32; 8] = [0u32; 8]
+    let hit_count: u64 = 0
+    let current = target_index
+    let source_x = pad_x
+    let source_y = pad_y
+    let jump: i32 = 0
+    let chains = if stats.chain_count > 8 { 8 } else { stats.chain_count }
+    while jump < chains && current >= 0 {
+        let enemy_index = current.to_u64()
+        if enemy_index >= st.enemies.len() { break }
+        let enemy = st.enemies[enemy_index]
+        if !enemy.is_alive() { break }
+        hit_ids[hit_count] = enemy.id
+        hit_count += 1
+        zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.LightningStruck, pad_index.to_i32(), jump, enemy.id.to_i32(), enemy.position.x, enemy.position.y, source_x, source_y)
+        let damage = stats.damage * (if jump == 0 { 1.0 } else { 0.82 })
+        zombie_gate.game.apply_damage(mut st, enemy_index, damage, 3)
+        let last_x = enemy.position.x
+        let last_y = enemy.position.y
+        jump += 1
+        if jump >= chains { break }
+        // Find nearest living enemy not yet hit within chain radius.
+        let best: i32 = -1
+        let best_distance = 118.0 * 118.0
+        let count = st.enemies.len()
+        let i = 0u64
+        while i < count {
+            let other = st.enemies[i]
+            if other.is_alive() {
+                let seen = false
+                let h = 0u64
+                while h < hit_count {
+                    if hit_ids[h] == other.id { seen = true }
+                    h += 1
+                }
+                if !seen {
+                    // Do not chain to enemies far outside the tower's reach.
+                    let reach = stats.range + 55.0
+                    if zombie_gate.core.squared_distance(pad_x, pad_y, other.position.x, other.position.y) <= reach * reach {
+                        let distance = zombie_gate.core.squared_distance(last_x, last_y, other.position.x, other.position.y)
+                        if distance < best_distance {
+                            best_distance = distance
+                            best = i.to_i32()
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        current = best
+        source_x = last_x
+        source_y = last_y
+    }
+    let _ = tower.level
+}
+
+fn spawn_shot(mut st: GameState, pad_index: u64, tower: zombie_gate.towers.Tower, stats: zombie_gate.towers.TowerStats, target: zombie_gate.enemies.Enemy) {
+    let angle = std.f64.atan2(target.position.y - tower.position.y, target.position.x - tower.position.x)
+    let muzzle = zombie_gate.core.Position.at(tower.position.x + std.f64.cos(angle) * 26.0, tower.position.y + std.f64.sin(angle) * 26.0)
+    if stats.projectile_kind == 3 {
+        zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), 3, tower.level, target.position.x, target.position.y, muzzle.x, muzzle.y)
+        let target_index = zombie_gate.game.find_enemy_idx(st, target.id)
+        fire_tesla(mut st, pad_index, tower, stats, target_index)
+        return
+    }
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.TowerFired, pad_index.to_i32(), stats.projectile_kind, tower.level, target.position.x, target.position.y, muzzle.x, muzzle.y)
+    if st.projectiles.len() >= zombie_gate.core.MAX_PROJECTILES {
+        return
+    }
+    let id = st.next_projectile_id
+    st.next_projectile_id += 1
+    let projectile = if stats.projectile_kind == 1 {
+        zombie_gate.projectiles.Projectile.mortar(id, pad_index.to_i32(), muzzle, target, stats)
+    } else if stats.projectile_kind == 2 {
+        zombie_gate.projectiles.Projectile.frost_shard(id, pad_index.to_i32(), muzzle, target, stats)
+    } else {
+        zombie_gate.projectiles.Projectile.bolt(id, pad_index.to_i32(), muzzle, target, stats)
+    }
+    st.projectiles.push(projectile)
+}

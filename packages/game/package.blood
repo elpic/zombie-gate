@@ -1,0 +1,11 @@
+Package {
+    name: "zombie-gate-game"
+    deps: [
+        Dep { name: "zombie-gate-kernel" }
+        Dep { name: "zombie-gate-walls" }
+        Dep { name: "zombie-gate-civilians" }
+        Dep { name: "zombie-gate-enemies" }
+        Dep { name: "zombie-gate-towers" }
+        Dep { name: "zombie-gate-projectiles" }
+    ]
+}

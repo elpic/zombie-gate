@@ -1,0 +1,191 @@
+/// Little-endian binary snapshot encoder (header, towers, events, entities, walls).
+namespace zombie_gate.snapshot;
+
+fn count_living_enemies(st: zombie_gate.game.GameState) -> u64 {
+    let count = 0u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        if st.enemies[i].is_alive() { count += 1 }
+        i += 1
+    }
+    count
+}
+
+fn count_present_civilians(st: zombie_gate.game.GameState) -> u64 {
+    let count = 0u64
+    let i = 0u64
+    while i < st.civilians.len() {
+        if st.civilians[i].is_present() { count += 1 }
+        i += 1
+    }
+    count
+}
+
+fn count_flying_projectiles(st: zombie_gate.game.GameState) -> u64 {
+    let count = 0u64
+    let i = 0u64
+    while i < st.projectiles.len() {
+        if st.projectiles[i].is_flying() { count += 1 }
+        i += 1
+    }
+    count
+}
+
+fn put_u32(mut out: [u8], at: u64, value: u32) {
+    std.bytes.store_u32_le_slice(mut out, at, value)
+}
+
+pub fn encode_snapshot(mut st: zombie_gate.game.GameState, mut out: [u8]) -> i32 {
+    let event_count = st.events.len()
+    let enemy_count = count_living_enemies(st)
+    let projectile_count = count_flying_projectiles(st)
+    let civilian_count = count_present_civilians(st)
+    let header_bytes = 21u64 * 4u64
+    let tower_bytes = zombie_gate.core.PAD_COUNT * 24u64
+    let needed = header_bytes + tower_bytes + event_count * 32u64 + enemy_count * 64u64 + projectile_count * 48u64 + civilian_count * 40u64 + zombie_gate.walls.SEGMENT_COUNT * 12u64
+    if out.len < needed {
+        return -2
+    }
+    st.sequence_number += 1
+    let offset = 0u64
+    put_u32(mut out, offset, 0x3153475Au32); offset += 4u64 // "ZGS1"
+    put_u32(mut out, offset, 1u32); offset += 4u64
+    put_u32(mut out, offset, st.sequence_number); offset += 4u64
+    put_u32(mut out, offset, st.elapsed_ms); offset += 4u64
+    put_u32(mut out, offset, st.phase.code().to_u32()); offset += 4u64
+    put_u32(mut out, offset, st.wave.to_u32()); offset += 4u64
+    put_u32(mut out, offset, st.gold.to_u32()); offset += 4u64
+    put_u32(mut out, offset, std.f64.round(st.keep_health.current).to_u32()); offset += 4u64
+    put_u32(mut out, offset, std.f64.round(st.keep_health.maximum).to_u32()); offset += 4u64
+    put_u32(mut out, offset, st.kills); offset += 4u64
+    put_u32(mut out, offset, st.score); offset += 4u64
+    put_u32(mut out, offset, enemy_count.to_u32()); offset += 4u64
+    let remaining = if st.spawn_index < st.spawn_queue.len() { st.spawn_queue.len() - st.spawn_index } else { 0u64 }
+    put_u32(mut out, offset, remaining.to_u32()); offset += 4u64
+    put_u32(mut out, offset, st.spawn_queue.len().to_u32()); offset += 4u64
+    put_u32(mut out, offset, event_count.to_u32()); offset += 4u64
+    put_u32(mut out, offset, projectile_count.to_u32()); offset += 4u64
+    put_u32(mut out, offset, zombie_gate.core.PAD_COUNT.to_u32()); offset += 4u64
+    put_u32(mut out, offset, st.wave.to_u32()); offset += 4u64 // for wave-complete ratio
+    put_u32(mut out, offset, if st.boss_spawned { 1u32 } else { 0u32 }); offset += 4u64
+    put_u32(mut out, offset, civilian_count.to_u32()); offset += 4u64
+    put_u32(mut out, offset, zombie_gate.walls.SEGMENT_COUNT.to_u32()); offset += 4u64
+
+    // Towers (pad order)
+    let tower_index = 0u64
+    while tower_index < zombie_gate.core.PAD_COUNT {
+        let tower = st.towers[tower_index]
+        let stats = tower.stats()
+        let cooldown_milli = if stats.cooldown > 0.0 { (zombie_gate.core.clamp_f64(tower.cooldown.remaining / stats.cooldown, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        let recoil_milli = if tower.recoil > 0.0 { (zombie_gate.core.clamp_f64(tower.recoil / 0.26, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        put_u32(mut out, offset, tower.kind.code().to_u32()); offset += 4u64
+        put_u32(mut out, offset, tower.level.to_u32()); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_angle(tower.facing.radians)); offset += 4u64
+        put_u32(mut out, offset, recoil_milli); offset += 4u64
+        put_u32(mut out, offset, cooldown_milli); offset += 4u64
+        put_u32(mut out, offset, tower.invested_gold.to_u32()); offset += 4u64
+        tower_index += 1
+    }
+
+    // Events
+    let event_index = 0u64
+    while event_index < event_count {
+        let event = st.events[event_index]
+        put_u32(mut out, offset, event.kind.code().to_u32()); offset += 4u64
+        put_u32(mut out, offset, event.subject.to_u32()); offset += 4u64
+        put_u32(mut out, offset, event.value.to_u32()); offset += 4u64
+        put_u32(mut out, offset, event.detail.to_u32()); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_position(event.x)); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_position(event.y)); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_position(event.z)); offset += 4u64
+        put_u32(mut out, offset, zombie_gate.core.encode_position(event.w)); offset += 4u64
+        event_index += 1
+    }
+
+    // Enemies
+    let enemy_index = 0u64
+    while enemy_index < st.enemies.len() {
+        let enemy = st.enemies[enemy_index]
+        if enemy.is_alive() {
+            let flags = 0u32
+            if enemy.status.slow_timer.is_running() { flags |= 1u32 }
+            if enemy.kind == zombie_gate.enemies.EnemyKind.Gatebreaker { flags |= 2u32 }
+            if enemy.status.flash_timer.is_running() { flags |= 4u32 }
+            if enemy.is_attacking() { flags |= 8u32 }
+            put_u32(mut out, offset, enemy.id); offset += 4u64
+            put_u32(mut out, offset, enemy.kind.code().to_u32()); offset += 4u64
+            put_u32(mut out, offset, flags); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.position.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(enemy.position.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.health.current, 16.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.health.maximum, 16.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_angle(enemy.facing.radians)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.movement.distance_walked, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.status.slow_timer.remaining, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(enemy.status.flash_timer.remaining, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, enemy.reward.gold.to_u32()); offset += 4u64
+            put_u32(mut out, offset, enemy.attack.keep_damage.to_u32()); offset += 4u64
+            put_u32(mut out, offset, enemy.gait.code().to_u32()); offset += 4u64
+            put_u32(mut out, offset, enemy.variant.to_u32()); offset += 4u64
+            put_u32(mut out, offset, 0u32); offset += 4u64
+        }
+        enemy_index += 1
+    }
+
+    // Projectiles
+    let projectile_index = 0u64
+    while projectile_index < st.projectiles.len() {
+        let projectile = st.projectiles[projectile_index]
+        if projectile.is_flying() {
+            put_u32(mut out, offset, projectile.id.value); offset += 4u64
+            put_u32(mut out, offset, projectile.kind.code().to_u32()); offset += 4u64
+            put_u32(mut out, offset, projectile.source_pad.index.to_u32()); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.current.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.current.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.path.height, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.destination.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(projectile.path.destination.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.motion.flight.elapsed_fraction(), 1000.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(projectile.impact.splash_radius, 32.0)); offset += 4u64
+            put_u32(mut out, offset, if projectile.kind == zombie_gate.projectiles.ProjectileKind.FrostShard { 1u32 } else { 0u32 }); offset += 4u64
+            put_u32(mut out, offset, 0u32); offset += 4u64
+        }
+        projectile_index += 1
+    }
+
+    // Civilians (including dead bodies waiting to rise)
+    let civilian_index = 0u64
+    while civilian_index < st.civilians.len() {
+        let person = st.civilians[civilian_index]
+        if person.is_present() {
+            let state_code = person.snapshot_state_code()
+            let timer = person.condition_timer()
+            put_u32(mut out, offset, person.id); offset += 4u64
+            let packed = person.variant + state_code * 8 + person.role.code() * 64 + person.pose.code() * 256 + person.weapon.code() * 1024 + (if person.traits.is_miedoso { 1 } else { 0 }) * 4096 + (if person.traits.will_cull_infected { 1 } else { 0 }) * 8192
+            put_u32(mut out, offset, packed.to_u32()); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.x)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_position(person.position.y)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_angle(person.facing.radians)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(person.distance_walked, 32.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(timer.remaining, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, zombie_gate.core.encode_scale(timer.duration, 1000.0)); offset += 4u64
+            put_u32(mut out, offset, state_code.to_u32()); offset += 4u64
+            put_u32(mut out, offset, 0u32); offset += 4u64
+        }
+        civilian_index += 1
+    }
+
+    // Destructible perimeter segments
+    let segment_index = 0u64
+    while segment_index < zombie_gate.walls.SEGMENT_COUNT {
+        let segment = st.wall_segments[segment_index]
+        let stage = segment.damage_stage()
+        put_u32(mut out, offset, (segment.kind.code() + stage * 4).to_u32()); offset += 4u64
+        put_u32(mut out, offset, (segment.health.fraction() * 1000.0).to_u32()); offset += 4u64
+        put_u32(mut out, offset, 0u32); offset += 4u64
+        segment_index += 1
+    }
+
+    st.events.clear()
+    offset.to_i32()
+}

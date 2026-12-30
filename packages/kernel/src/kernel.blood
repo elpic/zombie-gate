@@ -1,0 +1,191 @@
+/// Zombie Gate — tower defence simulation core.
+/// Runs natively for tests and compiles to a freestanding `wasm32-unknown-unknown` cdylib for the
+/// browser renderer through the driving-port C ABI in `api.blood` and a little-endian binary snapshot.
+namespace zombie_gate.core;
+
+// ── Layout constants (kept in sync with web/config.js) ────────────────────────────────────────
+
+pub const PAD_COUNT: u64 = 12u64
+pub const MAX_EVENTS: u64 = 700u64
+pub const MAX_ENEMIES: u64 = 160u64
+pub const MAX_PROJECTILES: u64 = 200u64
+pub const CASTLE_X: f64 = 640.0
+pub const CASTLE_Y: f64 = 350.0
+pub const CASTLE_MAX_HEALTH: i32 = 1000
+pub const START_GOLD: i32 = 260
+pub const WAVE_COUNT: i32 = 10
+
+// 8 outer ring pads between the approach roads + 4 inner courtyard pads.
+pub const PAD_X: [f64; 12] = [917.0, 727.0, 532.0, 327.0, 363.0, 539.0, 760.0, 953.0, 548.0, 732.0, 548.0, 732.0]
+pub const PAD_Y: [f64; 12] = [451.0, 590.0, 581.0, 496.0, 249.0, 73.0, 92.0, 204.0, 284.0, 284.0, 416.0, 416.0]
+
+// Free-roaming zombies: spawn around the perimeter and steer to the castle wall.
+// Contact radii (sim px): the curtain wall face, and the gatehouses that protrude at each of the 8 gate directions.
+pub const WALL_FACE: f64 = 178.5
+pub const GATE_FACE: f64 = 188.0
+pub const GATE_COSINE_MINIMUM: f64 = 0.914
+pub const REFERENCE_DISTANCE: f64 = 450.0
+pub const SPAWN_HALF_WIDTH: f64 = 665.0
+pub const SPAWN_HALF_HEIGHT: f64 = 400.0
+pub const SEPARATION_RADIUS: f64 = 14.0
+// Steering clearance around raised pad platforms (towers) and walled mausoleum crypts.
+pub const PAD_CLEARANCE: f64 = 26.0
+pub const PAD_AVOIDANCE_RADIUS: f64 = 40.0
+pub const CRYPT_COUNT: u64 = 4u64
+pub const CRYPT_X: [f64; 4] = [1021.0, 929.0, 177.0, 262.0]
+pub const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
+pub const CRYPT_CLEARANCE: f64 = 44.0
+pub const CRYPT_AVOIDANCE_RADIUS: f64 = 62.0
+
+pub fn Health.full(maximum: f64) -> Health {
+    Health { current: maximum, maximum: maximum }
+}
+
+pub fn Health.empty() -> Health {
+    Health { current: 0.0, maximum: 0.0 }
+}
+
+pub fn Health.damage(mut this: Health, amount: f64) {
+    this.current -= amount
+    if this.current < 0.0 { this.current = 0.0 }
+}
+
+pub fn Health.is_depleted(this: Health) -> bool {
+    this.current <= 0.0
+}
+
+pub fn Health.fraction(this: Health) -> f64 {
+    if this.maximum <= 0.0 { 0.0 } else { clamp_f64(this.current / this.maximum, 0.0, 1.0) }
+}
+
+pub fn Position.at(x: f64, y: f64) -> Position {
+    Position { x: x, y: y }
+}
+
+pub fn Position.squared_distance_to(this: Position, other: Position) -> f64 {
+    squared_distance(this.x, this.y, other.x, other.y)
+}
+
+pub fn Position.distance_to(this: Position, other: Position) -> f64 {
+    std.f64.hypot(other.x - this.x, other.y - this.y)
+}
+
+pub fn Position.offset(this: Position, dx: f64, dy: f64) -> Position {
+    Position { x: this.x + dx, y: this.y + dy }
+}
+
+pub fn Position.within_distance(this: Position, other: Position, radius: f64) -> bool {
+    this.squared_distance_to(other) <= radius * radius
+}
+
+pub fn Heading.from_vector(dx: f64, dy: f64) -> Heading {
+    Heading { radians: std.f64.atan2(dy, dx) }
+}
+
+pub fn Heading.towards(from: Position, to: Position) -> Heading {
+    Heading { radians: std.f64.atan2(to.y - from.y, to.x - from.x) }
+}
+
+pub fn Heading.opposite(this: Heading) -> Heading {
+    Heading { radians: this.radians + 3.141592653589793 }
+}
+
+pub fn Timer.finished() -> Timer {
+    Timer { remaining: 0.0, duration: 0.0 }
+}
+
+pub fn Timer.starting(seconds: f64) -> Timer {
+    Timer { remaining: seconds, duration: seconds }
+}
+
+/// Advances the timer; returns true when it has run out.
+pub fn Timer.tick(mut this: Timer, delta: f64) -> bool {
+    if this.remaining > 0.0 {
+        this.remaining -= delta
+        if this.remaining < 0.0 { this.remaining = 0.0 }
+    }
+    this.remaining <= 0.0
+}
+
+pub fn Timer.is_running(this: Timer) -> bool {
+    this.remaining > 0.0
+}
+
+pub fn Timer.elapsed_fraction(this: Timer) -> f64 {
+    if this.duration <= 0.0 { 1.0 } else { 1.0 - this.remaining / this.duration }
+}
+
+pub fn GamePhase.code(this: GamePhase) -> i32 {
+    match this {
+        .Preparing => 0,
+        .WaveInProgress => 1,
+        .Victory => 2,
+        .Defeat => 3,
+    }
+}
+
+pub fn EventKind.code(this: EventKind) -> i32 {
+    match this {
+        .TowerFired => 1,
+        .EnemyHit => 2,
+        .EnemyDied => 3,
+        .BombardExploded => 4,
+        .KeepStruck => 5,
+        .WaveStarted => 6,
+        .WaveCleared => 7,
+        .TowerBuilt => 8,
+        .TowerUpgraded => 9,
+        .TowerSold => 10,
+        .LightningStruck => 11,
+        .BloaterSplit => 12,
+        .Victory => 13,
+        .Defeat => 14,
+        .FrostBurst => 15,
+        .BossEntered => 16,
+        .VillagerInfected => 17,
+        .VillagerTurned => 18,
+        .VillagerPanicked => 19,
+        .VillagerSwung => 20,
+        .WallBreached => 21,
+        .WallDamaged => 22,
+        .VillagerCulled => 23,
+    }
+}
+
+pub const REPLAY_MAGIC: u32 = 0x3152475Au32 // "ZGR1"
+pub const REPLAY_VERSION: u32 = 1u32
+pub const FIXED_STEP_SECONDS: f64 = 0.016667
+
+// ── Helpers ────────────────────────────────────────────────────────────────────────────────────
+
+pub fn clamp_f64(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { low } else if value > high { high } else { value }
+}
+
+pub fn squared_distance(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+pub fn within_distance(ax: f64, ay: f64, bx: f64, by: f64, radius: f64) -> bool {
+    squared_distance(ax, ay, bx, by) <= radius * radius
+}
+
+pub fn encode_position(value: f64) -> u32 {
+    let scaled = (value + 1024.0) * 32.0
+    if scaled < 0.0 { 0u32 } else if scaled > 4000000000.0 { 4000000000u32 } else { scaled.to_u32() }
+}
+
+pub fn encode_scale(value: f64, scale: f64) -> u32 {
+    let scaled = value * scale
+    if scaled < 0.0 { 0u32 } else if scaled > 4000000000.0 { 4000000000u32 } else { scaled.to_u32() }
+}
+
+pub fn encode_angle(angle: f64) -> u32 {
+    let two_pi = 6.283185307179586
+    let turns = angle / two_pi
+    let fraction = turns - std.f64.floor(turns)
+    let value = fraction * 65536.0
+    if value < 0.0 { 0u32 } else if value >= 65535.0 { 65535u32 } else { value.to_u32() }
+}

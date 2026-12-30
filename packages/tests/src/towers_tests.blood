@@ -1,0 +1,81 @@
+/// Tests: towers
+namespace zombie_gate.tests.towers;
+
+test "placing and selling a tower moves gold correctly" {
+    let st = zombie_gate.game.new_state(3u64)
+    let g0 = st.gold
+    assert zombie_gate.game.try_build_tower(mut st, 0, 0) == 0
+    assert st.gold == g0 - 70
+    assert zombie_gate.game.try_build_tower(mut st, 0, 1) == -3
+    assert zombie_gate.game.try_build_tower(mut st, 99, 0) == -1
+    assert zombie_gate.game.try_upgrade_tower(mut st, 0) == 0
+    assert st.towers[0].level == 2
+    assert zombie_gate.game.try_sell_tower(mut st, 0) == 0
+    assert st.towers[0].kind == zombie_gate.towers.TowerKind.Empty
+    assert st.gold > g0 - 70
+}
+
+test "cannot place without gold" {
+    let st = zombie_gate.game.new_state(5u64)
+    st.gold = 10
+    assert zombie_gate.game.try_build_tower(mut st, 1, 3) == -4
+    assert st.towers[1].kind == zombie_gate.towers.TowerKind.Empty
+}
+
+test "a wave spawns, fights and clears with towers" {
+    let st = zombie_gate.game.new_state(11u64)
+    st.gold = 100000
+    let p: i32 = 0
+    while p < 12 {
+        assert zombie_gate.game.try_build_tower(mut st, p, p % 4) == 0
+        p += 1
+    }
+    assert zombie_gate.game.try_start_wave(mut st) == 0
+    assert st.phase == zombie_gate.core.GamePhase.WaveInProgress && st.wave == 1
+    let steps: u64 = 0
+    while steps < 12000u64 && st.phase == zombie_gate.core.GamePhase.WaveInProgress {
+        zombie_gate.game.step_state(mut st, 17)
+        steps += 1
+    }
+    assert st.phase == zombie_gate.core.GamePhase.Preparing
+    assert st.kills >= 8u32
+    assert st.keep_health.current > 0.0
+    assert st.events.len() > 0u64
+}
+
+test "defeat happens when the gate falls" {
+    let st = zombie_gate.game.new_state(4u64)
+    st.civilians.clear()
+    st.phase = zombie_gate.core.GamePhase.WaveInProgress
+    st.spawn_queue.push(zombie_gate.enemies.EnemyKind.Shambler)
+    st.spawn_delays.push(0.1)
+    st.spawn_timer = zombie_gate.core.Timer.finished()
+    st.keep_health.current = 5.0
+    let steps: u64 = 0
+    while steps < 5000u64 && st.phase == zombie_gate.core.GamePhase.WaveInProgress {
+        zombie_gate.game.tick(mut st, 0.016667)
+        steps += 1
+    }
+    assert st.phase == zombie_gate.core.GamePhase.Defeat
+    assert st.keep_health.current == 0.0
+}
+
+test "each tower kind owns its own stats implementation and blueprint" {
+    let at = zombie_gate.core.Position.at(0.0, 0.0)
+    let watch = zombie_gate.towers.tower_from_model(zombie_gate.towers.Watchtower {}, 70, at)
+    let bombard = zombie_gate.towers.tower_from_model(zombie_gate.towers.Bombard {}, 115, at)
+    let frost = zombie_gate.towers.tower_from_model(zombie_gate.towers.FrostSpire {}, 85, at)
+    let storm = zombie_gate.towers.tower_from_model(zombie_gate.towers.StormCoil {}, 140, at)
+    assert watch.stats().damage == 15.0
+    assert watch.stats().projectile_kind == 0
+    assert bombard.stats().damage == 42.0
+    assert bombard.stats().splash_radius == 58.0
+    assert frost.stats().damage == 6.0
+    assert frost.stats().slow_duration == 2.2
+    assert storm.stats().damage == 28.0
+    assert storm.stats().chain_count == 3
+    assert watch.upgrade_cost() == 60
+    assert bombard.upgrade_cost() == 95
+    assert frost.upgrade_cost() == 70
+    assert storm.upgrade_cost() == 110
+}

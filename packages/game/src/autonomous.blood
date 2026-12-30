@@ -1,0 +1,6 @@
+namespace zombie_gate.game;
+
+/// Anything that can advance itself one simulation step, whatever kind of actor it is.
+pub trait Autonomous {
+    fn advance(mut this: Self, mut world: GameState, index: u64, delta: f64) -> Self
+}

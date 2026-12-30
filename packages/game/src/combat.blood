@@ -1,0 +1,97 @@
+/// Combat dynamics: enemy lookup, damage/slow application, area frost and feeding.
+namespace zombie_gate.game;
+
+// ── Enemy damage in the world ───────────────────────────────────────────────────────────────
+
+pub fn find_enemy_idx(st: GameState, id: u32) -> i32 {
+    let i = 0u64
+    let count = st.enemies.len()
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && enemy.id == id {
+            return i.to_i32()
+        }
+        i += 1
+    }
+    -1
+}
+
+pub fn apply_slow(mut st: GameState, enemy_index: u64, duration: f64, factor: f64) {
+    let enemy = st.enemies[enemy_index]
+    enemy.apply_slow(duration, factor)
+    st.enemies[enemy_index] = enemy
+}
+
+pub fn apply_damage(mut st: GameState, enemy_index: u64, raw_damage: f64, source_kind: i32) {
+    if enemy_index >= st.enemies.len() { return }
+    let enemy = st.enemies[enemy_index]
+    if !enemy.is_alive() { return }
+    let effective = enemy.apply_hit(raw_damage)
+    let rounded_damage = std.f64.round(effective).to_i32()
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.EnemyHit, source_kind, rounded_damage, enemy.kind.code(), enemy.position.x, enemy.position.y, 0.0, 0.0)
+    if enemy.life == zombie_gate.core.Life.Dead {
+        st.enemies[enemy_index] = enemy
+        zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.EnemyDefeated {
+            kind_code: enemy.kind.code(),
+            position: enemy.position,
+            reward_gold: enemy.reward.gold,
+            splits: enemy.splits_on_death && enemy.kind == zombie_gate.enemies.EnemyKind.Bloater,
+        })
+    } else {
+        st.enemies[enemy_index] = enemy
+    }
+}
+
+pub fn aoe_damage(mut st: GameState, x: f64, y: f64, radius: f64, damage: f64, source_kind: i32) {
+    let radius_squared = radius * radius
+    let count = st.enemies.len()
+    let i = 0u64
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y) <= radius_squared {
+            apply_damage(mut st, i, damage, source_kind)
+        }
+        i += 1
+    }
+}
+
+pub fn aoe_frost(mut st: GameState, x: f64, y: f64, radius: f64, damage: f64, duration: f64, slow_factor: f64) {
+    let radius_squared = radius * radius
+    let count = st.enemies.len()
+    let i = 0u64
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y) <= radius_squared {
+            apply_damage(mut st, i, damage, 2)
+            if i < st.enemies.len() && st.enemies[i].is_alive() {
+                apply_slow(mut st, i, duration, slow_factor)
+            }
+        }
+        i += 1
+    }
+}
+
+/// The nearest zombie feeding on this victim pauses where it stands.
+fn start_feeding(mut st: GameState, x: f64, y: f64) {
+    let best_distance = zombie_gate.civilians.BITE_RADIUS * zombie_gate.civilians.BITE_RADIUS
+    let best_index = 999999u64
+    let j = 0u64
+    while j < st.enemies.len() {
+        let enemy = st.enemies[j]
+        if enemy.is_alive() {
+            let distance = zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y)
+            if distance <= best_distance {
+                best_distance = distance
+                best_index = j
+            }
+        }
+        j += 1
+    }
+    if best_index < st.enemies.len() {
+        let enemy = st.enemies[best_index]
+        if enemy.status.feeding_timer.remaining < zombie_gate.civilians.FEED_SECONDS {
+            enemy.status.feeding_timer = zombie_gate.core.Timer.starting(zombie_gate.civilians.FEED_SECONDS)
+        }
+        st.enemies[best_index] = enemy
+    }
+}

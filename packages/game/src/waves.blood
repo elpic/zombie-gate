@@ -1,0 +1,98 @@
+/// Wave dynamics: wave composition, deterministic shuffle and starting a wave.
+namespace zombie_gate.game;
+
+pub fn append_enemies(mut st: GameState, kind: zombie_gate.enemies.EnemyKind, count: i32) {
+    let i: i32 = 0
+    while i < count {
+        st.spawn_queue.push(kind)
+        i += 1
+    }
+}
+
+pub fn build_wave(mut st: GameState, wave: i32) {
+    st.spawn_queue.clear()
+    st.spawn_delays.clear()
+    st.spawn_index = 0
+    st.spawn_timer = zombie_gate.core.Timer.finished()
+    st.boss_spawned = false
+    match wave {
+        1 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 10) },
+        2 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 11); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 6) },
+        3 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 11); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 6); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 2); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 3) },
+        4 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 7); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 4); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 3); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 4) },
+        5 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 3); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 4); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 4); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 1) },
+        6 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 10); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 6); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 4); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 2) },
+        7 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 10); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 6); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 3) },
+        8 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 14); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 5); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 7); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 7); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 4) },
+        9 => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 12); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 16); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 10); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 7); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 5) },
+        _ => { append_enemies(mut st, zombie_gate.enemies.EnemyKind.Shambler, 14); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Runner, 14); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Sprinter, 8); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Brute, 6); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Bloater, 7); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Turned, 6); append_enemies(mut st, zombie_gate.enemies.EnemyKind.FallenGuard, 4); append_enemies(mut st, zombie_gate.enemies.EnemyKind.Gatebreaker, 1) },
+    }
+    // Deterministic shuffle (Fisher–Yates) so waves mix, with the boss held back until ~22%.
+    let count = st.spawn_queue.len()
+    let i = count
+    while i > 1 {
+        i -= 1
+        let j = st.rng.below(i + 1)
+        let first = st.spawn_queue[i]
+        let second = st.spawn_queue[j]
+        st.spawn_queue[i] = second
+        st.spawn_queue[j] = first
+    }
+    if wave >= 10 {
+        // Find boss and move it to index n/4.
+        let boss_index: u64 = 0
+        let found = false
+        let k = 0u64
+        while k < st.spawn_queue.len() {
+            if st.spawn_queue[k] == zombie_gate.enemies.EnemyKind.Gatebreaker {
+                boss_index = k
+                found = true
+                break
+            }
+            k += 1
+        }
+        if found {
+            let target = st.spawn_queue.len() / 5
+            let boss = st.spawn_queue[boss_index]
+            // Rotate right from target..boss_index
+            let p = boss_index
+            while p > target {
+                st.spawn_queue[p] = st.spawn_queue[p - 1]
+                p -= 1
+            }
+            st.spawn_queue[target] = boss
+        }
+    }
+    let base_delay = match wave {
+        1 => 0.78,
+        2 => 0.62,
+        3 => 0.58,
+        4 => 0.54,
+        5 => 0.50,
+        6 => 0.46,
+        7 => 0.42,
+        8 => 0.39,
+        9 => 0.36,
+        _ => 0.40,
+    }
+    let g = 0u64
+    while g < st.spawn_queue.len() {
+        let jitter = st.rng.unit() * 0.12
+        st.spawn_delays.push(base_delay + jitter)
+        g += 1
+    }
+}
+
+pub fn try_start_wave(mut st: GameState) -> i32 {
+    if st.phase != zombie_gate.core.GamePhase.Preparing || st.wave >= zombie_gate.core.WAVE_COUNT {
+        return -1
+    }
+    st.wave += 1
+    st.phase = zombie_gate.core.GamePhase.WaveInProgress
+    build_wave(mut st, st.wave)
+    zombie_gate.game.refill_civilians(mut st)
+    st.spawn_timer = zombie_gate.core.Timer.starting(0.35)
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.WaveStarted, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
+    record_command(mut st, zombie_gate.core.PlayerCommand.StartWave)
+    0
+}

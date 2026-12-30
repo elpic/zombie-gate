@@ -1,0 +1,243 @@
+/// Game population dynamics: spawning, refilling and compacting zombies, villagers, guards and projectiles.
+namespace zombie_gate.game;
+
+// ── Spawning helpers ─────────────────────────────────────────────────────────────────────────
+
+pub fn wave_health_scale(wave: i32) -> f64 {
+    let steps = (wave - 1).to_f64()
+    if steps < 0.0 { return 1.0 }
+    1.0 + 0.115 * steps + 0.0105 * steps * steps
+}
+
+/// Builds a zombie, assigns its id and pushes it into the simulation.
+pub fn spawn_enemy_at(mut st: GameState, kind: zombie_gate.enemies.EnemyKind, x: f64, y: f64, health_multiplier: f64, speed_multiplier: f64) -> u32 {
+    if st.enemies.len() >= zombie_gate.core.MAX_ENEMIES {
+        return 0u32
+    }
+    let wave_health_multiplier = health_multiplier * wave_health_scale(st.wave)
+    let enemy = enemy_spawn(mut st, kind, x, y, wave_health_multiplier, speed_multiplier)
+    let id = enemy.id
+    st.enemies.push(enemy)
+    id
+}
+
+/// Spawn anywhere around the map perimeter; the zombie marches inward toward the castle wall.
+pub fn spawn_wave_enemy(mut st: GameState, kind: zombie_gate.enemies.EnemyKind) -> u32 {
+    let angle = st.rng.unit() * 6.283185307179586
+    let cosine = std.f64.cos(angle)
+    let sine = std.f64.sin(angle)
+    let abs_cosine = if cosine < 0.0 { -cosine } else { cosine }
+    let abs_sine = if sine < 0.0 { -sine } else { sine }
+    let reach_x = if abs_cosine > 0.0001 { zombie_gate.core.SPAWN_HALF_WIDTH / abs_cosine } else { 1000000.0 }
+    let reach_y = if abs_sine > 0.0001 { zombie_gate.core.SPAWN_HALF_HEIGHT / abs_sine } else { 1000000.0 }
+    let spawn_radius = (if reach_x < reach_y { reach_x } else { reach_y }) + 12.0
+    let start_x = zombie_gate.core.CASTLE_X + cosine * spawn_radius
+    let start_y = zombie_gate.core.CASTLE_Y + sine * spawn_radius
+    spawn_enemy_at(mut st, kind, start_x, start_y, 1.0, 1.0)
+}
+
+/// Spawns a Turned walker from a risen corpse with the victim's look and a small reward.
+pub fn spawn_turned_walker(mut st: GameState, x: f64, y: f64, variant: i32) -> u32 {
+    let new_id = spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Turned, x, y, 1.0, 1.0)
+    if new_id != 0u32 {
+        let new_index = st.enemies.len() - 1
+        let walker = st.enemies[new_index]
+        walker.variant = variant
+        walker.reward.gold = 5
+        st.enemies[new_index] = walker
+    }
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerTurned, variant, new_id.to_i32(), 0, x, y, 0.0, 0.0)
+    new_id
+}
+
+// ── Spawn layout data (game dynamics, not person behaviour) ───────────────────────────────────
+
+// Camp villagers gather around the south-west campfire (mirrors CIVILIAN_CAMP in web/config.js).
+const FIRE_COUNT: u64 = 1u64
+const FIRE_X: [f64; 1] = [236.0]
+const FIRE_Y: [f64; 1] = [556.0]
+const CAMP_SIZE: u64 = 12u64
+// Organic camp layout: four sitting close to the fire, pairs and singles standing back, lookout on one side,
+// the sleeper stretched out on the other. Facing: -1 = fire, -2 = outward, >=0 = face that slot.
+const SLOT_OFFSET_X: [f64; 12] = [-12.0, 4.0, 14.0, -2.0, 26.0, -22.0, -18.0, -25.0, 10.0, -10.0, 22.0, 24.0]
+const SLOT_OFFSET_Y: [f64; 12] = [-6.0, -13.0, 2.0, 13.0, 22.0, 8.0, -16.0, -10.0, -24.0, 24.0, -12.0, 9.0]
+const SLOT_POSE: [zombie_gate.civilians.Pose; 12] = [.Sitting, .Sitting, .Sitting, .Sitting, .Standing, .Lying, .Standing, .Standing, .Standing, .Standing, .Standing, .Standing]
+const SLOT_FACE: [i32; 12] = [-1, -1, -1, -1, -2, -2, 7, 6, -1, -1, -1, -1]
+const SLOT_VARIANT: [i32; 12] = [0, 1, 2, 3, 2, 1, 0, 3, 2, 1, 0, 3]
+const SLOT_WEAPON: [zombie_gate.civilians.Weapon; 12] = [.None, .None, .None, .None, .Spear, .None, .Club, .Staff, .Spear, .None, .Club, .Staff]
+const WATCH_SLOT: u64 = 4u64
+const SLEEP_SLOT: u64 = 5u64
+
+// Castle guards are posted inside the courtyard, evenly spaced around the keep (N/E/S/W by slot).
+const GUARD_COUNT: u64 = 4u64
+const GUARD_POST_RADIUS: f64 = 124.0
+const GUARD_WEAPON: [zombie_gate.civilians.Weapon; 4] = [.Spear, .Staff, .Spear, .Club]
+const GUARD_VARIANT: i32 = 2 // medieval guard model
+
+// ── Castle roster: civilians & guards ───────────────────────────────────────────────────────
+
+fn spawn_civilian(mut st: GameState, home: u64, slot: u64) -> u32 {
+    let id = st.next_civilian_id
+    st.next_civilian_id += 1
+    let miedoso_roll = st.rng.unit()
+    let is_miedoso = miedoso_roll < zombie_gate.civilians.MIEDOSO_CHANCE
+    let cull_roll = st.rng.unit()
+    let traits = zombie_gate.civilians.PersonTraits {
+        is_miedoso: is_miedoso,
+        will_cull_infected: !is_miedoso && cull_roll < zombie_gate.civilians.WILL_CULL_INFECTED_CHANCE,
+    }
+    let home_x: f64 = 0.0
+    let home_y: f64 = 0.0
+    let look_x: f64 = 0.0
+    let look_y: f64 = 0.0
+    let role: zombie_gate.civilians.CivilianRole = .Camper
+    let pose: zombie_gate.civilians.Pose = .Standing
+    let weapon: zombie_gate.civilians.Weapon = .None
+    let variant: i32 = 0
+    if home == 1u64 {
+        // guards are placed evenly around the keep by angle (north, east, south, west)
+        let post_angle = -1.5707963 + slot.to_f64() * 1.5707963
+        home_x = zombie_gate.core.CASTLE_X + std.f64.cos(post_angle) * GUARD_POST_RADIUS
+        home_y = zombie_gate.core.CASTLE_Y + std.f64.sin(post_angle) * GUARD_POST_RADIUS
+        look_x = home_x + std.f64.cos(post_angle) * 100.0
+        look_y = home_y + std.f64.sin(post_angle) * 100.0
+        role = .CastleGuard
+        pose = .Standing
+        weapon = GUARD_WEAPON[slot]
+        variant = GUARD_VARIANT
+    } else {
+        let idx = home * CAMP_SIZE + slot
+        home_x = FIRE_X[home] + SLOT_OFFSET_X[idx]
+        home_y = FIRE_Y[home] + SLOT_OFFSET_Y[idx]
+        if slot == WATCH_SLOT {
+            role = .Lookout
+        } else if slot == SLEEP_SLOT {
+            role = .Sleeper
+        } else {
+            role = .Camper
+        }
+        pose = SLOT_POSE[idx]
+        weapon = SLOT_WEAPON[idx]
+        variant = SLOT_VARIANT[idx]
+        let facing = SLOT_FACE[idx]
+        if facing == -2 {
+            look_x = home_x + (home_x - FIRE_X[home]) * 3.0
+            look_y = home_y + (home_y - FIRE_Y[home]) * 3.0
+        } else if facing >= 0 {
+            let other = facing.to_u64()
+            look_x = FIRE_X[home] + SLOT_OFFSET_X[other]
+            look_y = FIRE_Y[home] + SLOT_OFFSET_Y[other]
+        } else {
+            look_x = FIRE_X[home]
+            look_y = FIRE_Y[home]
+        }
+    }
+    let home_position = zombie_gate.core.Position.at(home_x, home_y)
+    let look_at = zombie_gate.core.Position.at(look_x, look_y)
+    let person = zombie_gate.civilians.Civilian.new(id, role, pose, weapon, variant, traits, home.to_i32(), slot.to_i32(), home_position, look_at)
+    st.civilians.push(person)
+    id
+}
+
+/// Make sure the camp and guard posts are occupied again (called on reset and at each new wave).
+pub fn refill_civilians(mut st: GameState) {
+    let home = 0u64
+    while home < FIRE_COUNT {
+        let slot = 0u64
+        while slot < CAMP_SIZE {
+            let exists = false
+            let ci = 0u64
+            while ci < st.civilians.len() {
+                let person = st.civilians[ci]
+                if person.is_present() && person.home == home.to_i32() && person.slot == slot.to_i32() {
+                    exists = true
+                }
+                ci += 1
+            }
+            if !exists {
+                spawn_civilian(mut st, home, slot)
+            }
+            slot += 1
+        }
+        home += 1
+    }
+    let guard_slot = 0u64
+    while guard_slot < GUARD_COUNT {
+        let exists = false
+        let ci = 0u64
+        while ci < st.civilians.len() {
+            let person = st.civilians[ci]
+            if person.is_present() && person.home == 1i32 && person.slot == guard_slot.to_i32() {
+                exists = true
+            }
+            ci += 1
+        }
+        if !exists {
+            spawn_civilian(mut st, 1u64, guard_slot)
+        }
+        guard_slot += 1
+    }
+}
+
+fn compact_civilians(mut st: GameState) {
+    if st.civilians.len() < 24 {
+        return
+    }
+    let present_count = 0u64
+    let count = st.civilians.len()
+    let i = 0u64
+    while i < count {
+        if st.civilians[i].is_present() { present_count += 1 }
+        i += 1
+    }
+    if present_count * 2 > count {
+        return
+    }
+    let kept: Vec<zombie_gate.civilians.Civilian> = Vec.new()
+    i = 0
+    while i < count {
+        let person = st.civilians[i]
+        if person.is_present() { kept.push(person) }
+        i += 1
+    }
+    st.civilians = kept
+}
+
+/// Advance every villager and guard one step, then drop turned records when the list grows.
+pub fn update_civilians(mut st: GameState, delta: f64) {
+    let i = 0u64
+    while i < st.civilians.len() {
+        let person = st.civilians[i]
+        if person.is_alive() || person.is_dead_body() {
+            st.civilians[i] = Autonomous.advance(mut person, mut st, i, delta)
+        }
+        i += 1
+    }
+    compact_civilians(mut st)
+}
+
+// ── Projectile roster cleanup ───────────────────────────────────────────────────────────────
+
+pub fn compact_projectiles(mut st: GameState) {
+    if st.projectiles.len() < 120 {
+        return
+    }
+    let alive_count = 0u64
+    let count = st.projectiles.len()
+    let i = 0u64
+    while i < count {
+        if st.projectiles[i].is_flying() { alive_count += 1 }
+        i += 1
+    }
+    if alive_count * 2 > count {
+        return
+    }
+    let kept: Vec<zombie_gate.projectiles.Projectile> = Vec.new()
+    i = 0
+    while i < count {
+        let projectile = st.projectiles[i]
+        if projectile.is_flying() { kept.push(projectile) }
+        i += 1
+    }
+    st.projectiles = kept
+}

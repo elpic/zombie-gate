@@ -1,0 +1,48 @@
+/// The Tower entity: attributes, targeting, firing and Autonomous implementation.
+namespace zombie_gate.towers;
+
+// ── Tower entity ─────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Tower {
+    pub kind: TowerKind,
+    pub level: i32,
+    pub blueprint: TowerBlueprint,
+    pub position: zombie_gate.core.Position,
+    pub cooldown: zombie_gate.core.Timer,
+    pub facing: zombie_gate.core.Heading,
+    pub recoil: f64,
+    pub invested_gold: i32,
+}
+
+pub fn Tower.empty(at: zombie_gate.core.Position) -> Tower {
+    Tower {
+        kind: TowerKind.Empty,
+        level: 0,
+        blueprint: empty_blueprint(),
+        position: at,
+        cooldown: zombie_gate.core.Timer.finished(),
+        facing: zombie_gate.core.Heading { radians: 0.0 },
+        recoil: 0.0,
+        invested_gold: 0,
+    }
+}
+
+pub fn Tower.is_built(this: Tower) -> bool {
+    this.kind != TowerKind.Empty
+}
+
+pub fn Tower.stats(this: Tower) -> TowerStats {
+    let lv = if this.level < 1 { 1 } else { this.level }
+    if lv >= 3 { this.blueprint.level_stats[2u64] } else { this.blueprint.level_stats[(lv - 1).to_u64()] }
+}
+
+pub fn Tower.upgrade_cost(this: Tower) -> i32 {
+    if this.level <= 1 { this.blueprint.upgrade_costs[0u64] } else if this.level == 2 { this.blueprint.upgrade_costs[1u64] } else { 0 }
+}
+
+pub fn Tower.sell_value(this: Tower) -> i32 {
+    (this.invested_gold * 7) / 10
+}
+
+// ── Shots ────────────────────────────────────────────────────────────────────────────────────

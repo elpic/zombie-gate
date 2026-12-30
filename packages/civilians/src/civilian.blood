@@ -1,0 +1,226 @@
+/// The Civilian entity: attributes, perception, culling, guard/camp behaviour and construction.
+namespace zombie_gate.civilians;
+
+// ── Person constants ─────────────────────────────────────────────────────────────────────────
+
+pub const NOTICE_RADIUS: f64 = 62.0              // a normal villager notices the dead within this distance
+pub const WATCH_RADIUS: f64 = 95.0               // the lookout spots them from this far and shouts
+pub const SAFE_RADIUS: f64 = 150.0               // once the dead are this far away they stop running and huddle
+pub const CAMP_CALM_SECONDS: f64 = 14.0          // seconds huddled before they dare walk back to the fire
+pub const BITE_RADIUS: f64 = 12.0                // a zombie this close bites
+pub const BITTEN_NEIGHBOUR_RADIUS: f64 = 70.0    // a sleeper wakes if someone is bitten this close beside them
+pub const FLEE_SPEED: f64 = 80.0                 // pixels per second while panicking
+pub const HUNT_SPEED_MULTIPLIER: f64 = 0.8       // zombies lurch slower when chasing live prey
+pub const FEED_SECONDS: f64 = 3.4                // seconds spent feeding on a bitten villager
+pub const WALK_SPEED: f64 = 28.0                 // pixels per second while cautiously returning
+pub const AGGRO_RADIUS: f64 = 130.0              // zombies chase awake villagers within this distance
+pub const ENGAGE_RADIUS: f64 = 46.0              // armed villagers turn on zombies within this distance
+pub const KNOCKBACK_DISTANCE: f64 = 13.0
+pub const STUN_SECONDS: f64 = 0.6
+
+// Infection: virulence of the bite decides how fast the victim dies and how fast the corpse rises.
+pub const INFECTION_TURN_SECONDS: f64 = 3.0
+pub const REANIMATION_SECONDS: f64 = 1.8
+
+// Castle guards: four armed defenders posted inside the courtyard who run to whatever part of the
+// wall is under attack (or chase intruders who have breached the walls).
+pub const MIEDOSO_CHANCE: f64 = 0.38             // chance any villager/guard is too scared to fight
+pub const GUARD_DEFENSE_RADIUS: f64 = 163.5      // stand just inside the wall to stab out at attackers
+pub const GUARD_MAX_RADIUS: f64 = 164.5          // guards never leave the curtain wall
+pub const GUARD_MIN_RADIUS: f64 = 86.0           // and never clip into the keep
+pub const GUARD_WALK_SPEED: f64 = 64.0
+pub const GUARD_CHASE_SPEED: f64 = 80.0
+pub const GUARD_ALERT_RADIUS: f64 = 235.0       // a threat this close to the castle pulls brave guards
+pub const GUARD_FEAR_RADIUS: f64 = 95.0         // a miedoso guard bolts when a threat is this close
+pub const GUARD_WALL_INNER_RADIUS: f64 = 168.0  // guards chase intruders inside the curtain wall
+pub const GUARD_CALM_SECONDS: f64 = 11.0
+
+// Some people will put down a neighbour who might be infected before they turn.
+pub const WILL_CULL_INFECTED_CHANCE: f64 = 0.55
+pub const CULL_NOTICE_RADIUS: f64 = 90.0
+pub const CULL_UNARMED_REACH: f64 = 18.0
+pub const CULL_UNARMED_COOLDOWN_SECONDS: f64 = 1.5
+
+@derive(Copy)
+pub struct Civilian {
+    pub id: u32,
+    pub condition: Condition,
+    pub home: i32,
+    pub slot: i32,
+    pub role: CivilianRole,
+    pub pose: Pose,
+    pub weapon: Weapon,
+    pub traits: PersonTraits,
+    pub variant: i32,
+    pub activity: Activity,
+    pub position: zombie_gate.core.Position,
+    pub home_position: zombie_gate.core.Position,
+    pub look_at: zombie_gate.core.Position,
+    pub distance_walked: f64,
+    pub calm_timer: zombie_gate.core.Timer,
+    pub attack_cooldown: zombie_gate.core.Timer,
+    pub facing: zombie_gate.core.Heading,
+}
+
+// ── Condition queries & transitions ──────────────────────────────────────────────────────────
+
+pub fn Civilian.is_healthy(this: Civilian) -> bool {
+    this.condition is .Healthy
+}
+
+pub fn Civilian.is_infected(this: Civilian) -> bool {
+    this.condition is .Infected
+}
+
+pub fn Civilian.is_dead_body(this: Civilian) -> bool {
+    this.condition is .Dead
+}
+
+pub fn Civilian.is_turned(this: Civilian) -> bool {
+    this.condition is .Turned
+}
+
+pub fn Civilian.is_executed(this: Civilian) -> bool {
+    this.condition is .Executed
+}
+
+/// Still occupies a slot / appears in the snapshot (turned walkers and culled bodies are gone).
+pub fn Civilian.is_present(this: Civilian) -> bool {
+    !this.is_turned() && !this.is_executed()
+}
+
+/// Someone who is visibly infected or a corpse that might still rise: a culling candidate.
+pub fn Civilian.might_be_infected(this: Civilian) -> bool {
+    this.is_infected() || this.is_dead_body()
+}
+
+/// Whether this person is willing and able to put down a possibly infected neighbour.
+pub fn Civilian.can_cull_infected(this: Civilian) -> bool {
+    this.is_healthy() && this.traits.will_cull_infected && !this.traits.is_miedoso
+}
+
+pub fn Civilian.is_alive(this: Civilian) -> bool {
+    this.is_healthy() || this.is_infected()
+}
+
+pub fn Civilian.is_sleeping_prey(this: Civilian) -> bool {
+    this.is_healthy() && this.role == CivilianRole.Sleeper && this.activity == Activity.AtEase
+}
+
+pub fn Civilian.is_awake_prey(this: Civilian) -> bool {
+    this.is_healthy() && this.role != CivilianRole.CastleGuard && this.role != CivilianRole.Sleeper && this.activity != Activity.Fighting
+}
+
+pub fn Civilian.can_fight(this: Civilian) -> bool {
+    this.is_healthy() && this.weapon != Weapon.None && !this.traits.is_miedoso
+}
+
+/// Snapshot state code: 0 at ease, 1 panic, 2 infected, 3 huddle, 4 return, 5 fight, 6 dead body.
+pub fn Civilian.snapshot_state_code(this: Civilian) -> i32 {
+    match this.condition {
+        .Healthy => this.activity.code(),
+        .Infected { infection: _ } => 2,
+        .Dead { infection: _ } => 6,
+        .Turned => 0,
+        .Executed => 0,
+    }
+}
+
+/// Remaining / total seconds of the active countdown (infection turn or corpse reanimation).
+pub fn Civilian.condition_timer(this: Civilian) -> zombie_gate.core.Timer {
+    match this.condition {
+        .Infected { infection } => infection.turn_timer,
+        .Dead { infection } => infection.reanimation_timer,
+        _ => zombie_gate.core.Timer.finished(),
+    }
+}
+
+/// Direction this person naturally faces while resting: toward their fire / chat partner / outward post.
+pub fn Civilian.idle_angle(this: Civilian) -> f64 {
+    let base = std.f64.atan2(this.look_at.y - this.position.y, this.look_at.x - this.position.x)
+    if this.role == CivilianRole.CastleGuard {
+        base + std.f64.sin(this.distance_walked * 0.7) * 0.28
+    } else {
+        base
+    }
+}
+
+// ── Threat perception ────────────────────────────────────────────────────────────────────────
+
+// ── Movement & combat helpers ────────────────────────────────────────────────────────────────
+
+/// Steps toward a point; returns true when the person has arrived.
+pub fn Civilian.move_towards(mut this: Civilian, target_x: f64, target_y: f64, speed: f64, delta: f64) -> bool {
+    let dx = target_x - this.position.x
+    let dy = target_y - this.position.y
+    let distance = std.f64.hypot(dx, dy)
+    if distance <= 0.001 { return true }
+    let step = if speed * delta > distance { distance } else { speed * delta }
+    this.position.x += dx / distance * step
+    this.position.y += dy / distance * step
+    this.distance_walked += step
+    this.facing.radians = std.f64.atan2(dy, dx)
+    step >= distance
+}
+
+// ── Guard behaviour ──────────────────────────────────────────────────────────────────────────
+
+pub fn Civilian.guard_clamp(mut this: Civilian) -> Civilian {
+    let cdx = this.position.x - zombie_gate.core.CASTLE_X
+    let cdy = this.position.y - zombie_gate.core.CASTLE_Y
+    let cd = std.f64.hypot(cdx, cdy)
+    if cd > 0.001 {
+        if cd > GUARD_MAX_RADIUS {
+            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * GUARD_MAX_RADIUS
+            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * GUARD_MAX_RADIUS
+        } else if cd < GUARD_MIN_RADIUS {
+            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * GUARD_MIN_RADIUS
+            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * GUARD_MIN_RADIUS
+        }
+    }
+    // push off the four courtyard tower pads so guards run around them
+    let pad_index = 8u64
+    while pad_index < zombie_gate.core.PAD_COUNT {
+        let pdx = this.position.x - zombie_gate.core.PAD_X[pad_index]
+        let pdy = this.position.y - zombie_gate.core.PAD_Y[pad_index]
+        let pd = std.f64.hypot(pdx, pdy)
+        if pd > 0.01 && pd < 27.0 {
+            let push = 27.0 - pd
+            this.position.x += pdx / pd * push
+            this.position.y += pdy / pd * push
+        }
+        pad_index += 1
+    }
+    this
+}
+
+// ── Camp villager behaviour ──────────────────────────────────────────────────────────────────
+
+// ── Per-person simulation step ───────────────────────────────────────────────────────────────
+
+/// Builds a person with the given identity, role and shared spatial attributes.
+pub fn Civilian.new(id: u32, role: CivilianRole, pose: Pose, weapon: Weapon, variant: i32, traits: PersonTraits, home: i32, slot: i32, home_position: zombie_gate.core.Position, look_at: zombie_gate.core.Position) -> Civilian {
+    let person = Civilian {
+        id: id,
+        condition: Condition.Healthy,
+        home: home,
+        slot: slot,
+        role: role,
+        pose: pose,
+        weapon: weapon,
+        traits: traits,
+        variant: variant,
+        activity: Activity.AtEase,
+        position: home_position,
+        home_position: home_position,
+        look_at: look_at,
+        distance_walked: 0.0,
+        calm_timer: zombie_gate.core.Timer.finished(),
+        attack_cooldown: zombie_gate.core.Timer.finished(),
+        facing: zombie_gate.core.Heading.from_vector(0.0, 0.0),
+    }
+    let resting = person.idle_angle()
+    let placed = person
+    placed.facing = zombie_gate.core.Heading { radians: resting }
+    placed
+}

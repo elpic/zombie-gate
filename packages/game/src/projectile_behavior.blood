@@ -1,0 +1,68 @@
+namespace zombie_gate.game;
+
+/// One simulation step for a projectile: flies toward its target and resolves the hit on arrival.
+fn projectile_tick(mut this: zombie_gate.projectiles.Projectile, mut st: GameState, delta: f64) -> zombie_gate.projectiles.Projectile {
+    if !this.is_flying() {
+        return this
+    }
+    match this.kind {
+        .Mortar => {
+            let expired = this.motion.flight.tick(delta)
+            if expired {
+                let landing = this.path.destination
+                this.path.current = landing
+                this.path.height = 0.0
+                this.life = zombie_gate.core.Life.Dead
+                zombie_gate.game.aoe_damage(mut st, landing.x, landing.y, this.impact.splash_radius, this.impact.damage, 1)
+                zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.BombardExploded, std.f64.round(this.impact.splash_radius).to_i32(), 1, 0, landing.x, landing.y, 0.0, 0.0)
+            } else {
+                let progress = this.motion.flight.elapsed_fraction()
+                let origin = this.path.origin
+                let destination = this.path.destination
+                this.path.current = zombie_gate.core.Position.at(
+                    origin.x + (destination.x - origin.x) * progress,
+                    origin.y + (destination.y - origin.y) * progress
+                )
+                this.path.height = 4.0 * this.path.arc_height * progress * (1.0 - progress)
+            }
+            this
+        },
+        _ => {
+            let target_index = zombie_gate.game.find_enemy_idx(st, this.target.enemy_id)
+            if target_index >= 0 {
+                let target = st.enemies[target_index.to_u64()]
+                this.path.destination = target.position
+            }
+            this.motion.flight.tick(delta)
+            let current = this.path.current
+            let destination = this.path.destination
+            let dx = destination.x - current.x
+            let dy = destination.y - current.y
+            let distance = std.f64.hypot(dx, dy)
+            let step = this.motion.speed * delta
+            if distance <= step + 8.0 || distance < 0.001 {
+                this.path.current = destination
+                this.path.height = 0.0
+                this.life = zombie_gate.core.Life.Dead
+                if this.kind == zombie_gate.projectiles.ProjectileKind.FrostShard {
+                    zombie_gate.game.aoe_frost(mut st, destination.x, destination.y, this.impact.splash_radius, this.impact.damage, this.impact.slowdown.duration, this.impact.slowdown.factor)
+                    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.FrostBurst, std.f64.round(this.impact.splash_radius).to_i32(), 0, 0, destination.x, destination.y, 0.0, 0.0)
+                } else if target_index >= 0 {
+                    zombie_gate.game.apply_damage(mut st, target_index.to_u64(), this.impact.damage, 0)
+                }
+            } else {
+                let inverse = 1.0 / distance
+                this.path.current = zombie_gate.core.Position.at(current.x + dx * inverse * step, current.y + dy * inverse * step)
+                this.path.height = 0.0
+            }
+            this
+        },
+    }
+}
+
+impl Autonomous for zombie_gate.projectiles.Projectile {
+    fn advance(mut this: zombie_gate.projectiles.Projectile, mut st: GameState, index: u64, delta: f64) -> zombie_gate.projectiles.Projectile {
+        let _ = index
+        projectile_tick(mut this, mut st, delta)
+    }
+}

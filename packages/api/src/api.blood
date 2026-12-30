@@ -1,0 +1,123 @@
+/// Driving port: the game use-case API the browser adapter calls through the C ABI
+/// (WebAssembly / native). Each function takes an opaque `game` handle.
+namespace zombie_gate.api;
+
+pub fn protocol_version() -> u32 {
+    1u32
+}
+
+@export("protocol_version")
+pub fn version_export() -> u32 {
+    protocol_version()
+}
+
+@export("new_game")
+pub fn new_game(seed: u32) -> u64 {
+    let result = std.hot.try_box_new<zombie_gate.game.GameState>(zombie_gate.game.new_state(seed.to_u64()))
+    match result {
+        .Ok(handle) => handle,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("dispose_game")
+pub fn dispose_game(game: u64) -> i32 {
+    if std.hot.try_box_drop<zombie_gate.game.GameState>(game) { 0 } else { -1 }
+}
+
+@export("restart_game")
+pub fn restart_game(game: u64, seed: u32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.reset_state(mut st, seed.to_u64())
+        0
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("build_tower")
+pub fn build_tower(game: u64, pad: i32, kind: i32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.try_build_tower(mut st, pad, kind)
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("upgrade_tower")
+pub fn upgrade_tower(game: u64, pad: i32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.try_upgrade_tower(mut st, pad)
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("sell_tower")
+pub fn sell_tower(game: u64, pad: i32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.try_sell_tower(mut st, pad)
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("start_wave")
+pub fn start_wave(game: u64) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.try_start_wave(mut st)
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("advance_simulation")
+pub fn advance_simulation(game: u64, delta_ms: i32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.game.GameState, i32>(game, |mut st: zombie_gate.game.GameState| -> i32 {
+        zombie_gate.game.step_state(mut st, delta_ms)
+    })
+    match result {
+        .Some(value) => value,
+        .None => -1,
+    }
+}
+
+@export("capture_snapshot")
+pub fn capture_snapshot(game: u64, mut out: [u8]) -> i32 {
+    let st: zombie_gate.game.GameState = std.hot.box_take<zombie_gate.game.GameState>(game)
+    defer std.hot.box_put<zombie_gate.game.GameState>(game, move st)
+    zombie_gate.snapshot.encode_snapshot(mut st, mut out)
+}
+
+@export("save_progress")
+pub fn save_progress(game: u64, mut out: [u8]) -> i32 {
+    let st: zombie_gate.game.GameState = std.hot.box_take<zombie_gate.game.GameState>(game)
+    defer std.hot.box_put<zombie_gate.game.GameState>(game, move st)
+    zombie_gate.snapshot.encode_replay(st, mut out)
+}
+
+@export("load_progress")
+pub fn load_progress(bytes: [u8]) -> u64 {
+    let restored = zombie_gate.game.replay_state(bytes)
+    match restored {
+        .Some(st) => match std.hot.try_box_new<zombie_gate.game.GameState>(st) {
+            .Ok(handle) => handle,
+            .Err(_) => 0u64,
+        },
+        .None => 0u64,
+    }
+}
+
+pub fn main() -> u8 {
+    0
+}

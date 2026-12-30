@@ -1,0 +1,25 @@
+Package {
+    name: "zombie-gate-api"
+    entry: "zombie_gate.api.main"
+    deps: [
+        Dep { name: "zombie-gate-kernel" }
+        Dep { name: "zombie-gate-enemies" }
+        Dep { name: "zombie-gate-towers" }
+        Dep { name: "zombie-gate-game" }
+        Dep { name: "zombie-gate-snapshot" }
+    ]
+    ffi: Ffi { symbols: [
+        "protocol_version",
+        "new_game",
+        "dispose_game",
+        "restart_game",
+        "build_tower",
+        "upgrade_tower",
+        "sell_tower",
+        "start_wave",
+        "advance_simulation",
+        "capture_snapshot",
+        "save_progress",
+        "load_progress",
+    ] }
+}

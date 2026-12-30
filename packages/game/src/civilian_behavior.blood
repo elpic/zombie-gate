@@ -1,0 +1,484 @@
+namespace zombie_gate.game;
+
+pub fn infect(mut this: zombie_gate.civilians.Civilian, mut st: GameState, biter_x: f64, biter_y: f64, infectivity: f64) -> zombie_gate.civilians.Civilian {
+    let infection = zombie_gate.civilians.Infection.from_bite(infectivity, st.rng.unit())
+    this.condition = zombie_gate.civilians.Condition.Infected { infection: infection }
+    this.activity = zombie_gate.civilians.Activity.AtEase
+    this.facing.radians = std.f64.atan2(biter_y - this.position.y, biter_x - this.position.x)
+    zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.VillagerInfected { variant: this.variant, position: this.position, infectivity: infection.severity })
+    this
+}
+
+/// Progresses infection / corpse timers; turns the body into a walker once reanimation completes.
+pub fn advance_condition(mut this: zombie_gate.civilians.Civilian, mut st: GameState, delta: f64) -> zombie_gate.civilians.Civilian {
+    let condition = this.condition
+    match condition {
+        .Infected { infection } => {
+            let updated = infection
+            if updated.turn_timer.tick(delta) {
+                // the victim dies; the corpse now waits on its own reanimation timer
+                this.condition = zombie_gate.civilians.Condition.Dead { infection: updated }
+            } else {
+                this.condition = zombie_gate.civilians.Condition.Infected { infection: updated }
+            }
+        },
+        .Dead { infection } => {
+            let updated = infection
+            if updated.reanimation_timer.tick(delta) {
+                zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.VillagerTurned { variant: this.variant, position: this.position })
+                this.condition = zombie_gate.civilians.Condition.Turned
+            } else {
+                this.condition = zombie_gate.civilians.Condition.Dead { infection: updated }
+            }
+        },
+        _ => {},
+    }
+    this
+}
+
+/// Nearest zombie this person cares about: guards only worry about the castle perimeter, campers about any.
+fn find_threat(this: zombie_gate.civilians.Civilian, st: GameState) -> zombie_gate.civilians.Threat {
+    let mut_result = zombie_gate.civilians.Threat.none()
+    let is_guard = this.role == zombie_gate.civilians.CivilianRole.CastleGuard
+    let count = st.enemies.len()
+    let j = 0u64
+    while j < count {
+        let enemy = st.enemies[j]
+        if enemy.is_alive() {
+            let relevant = if is_guard {
+                enemy.is_inside_walls() || enemy.is_attacking() || zombie_gate.core.within_distance(enemy.position.x, enemy.position.y, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y, zombie_gate.civilians.GUARD_ALERT_RADIUS)
+            } else {
+                true
+            }
+            if relevant {
+                let distance = zombie_gate.core.squared_distance(this.position.x, this.position.y, enemy.position.x, enemy.position.y)
+                if distance < mut_result.distance_squared {
+                    mut_result.is_present = true
+                    mut_result.distance_squared = distance
+                    mut_result.position.x = enemy.position.x
+                    mut_result.position.y = enemy.position.y
+                }
+            }
+        }
+        j += 1
+    }
+    mut_result
+}
+
+fn bitten_neighbour_nearby(this: zombie_gate.civilians.Civilian, st: GameState) -> bool {
+    let count = st.civilians.len()
+    let i = 0u64
+    while i < count {
+        let other = st.civilians[i]
+        if other.is_present() && other.id != this.id && other.is_infected() && this.position.within_distance(other.position, zombie_gate.civilians.BITTEN_NEIGHBOUR_RADIUS) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// Whether this person notices the nearby threat (sleepers only wake to a bite beside them; the lookout
+/// senses further; a shouted alarm wakes the whole awake camp).
+fn notices_threat(this: zombie_gate.civilians.Civilian, st: GameState, threat: zombie_gate.civilians.Threat, watcher_alert: bool) -> bool {
+    if !threat.is_present || !this.is_healthy() {
+        return false
+    }
+    match this.role {
+        .Sleeper => bitten_neighbour_nearby(this, st),
+        .Lookout => threat.is_within(zombie_gate.civilians.WATCH_RADIUS) || watcher_alert,
+        .Camper => threat.is_within(zombie_gate.civilians.NOTICE_RADIUS) || watcher_alert,
+        .CastleGuard => threat.is_present,
+    }
+}
+
+fn nearest_enemy_infectivity(st: GameState, x: f64, y: f64) -> f64 {
+    let best_distance = zombie_gate.civilians.BITE_RADIUS * zombie_gate.civilians.BITE_RADIUS
+    let infectivity = 1.0
+    let i = 0u64
+    while i < st.enemies.len() {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() {
+            let distance = zombie_gate.core.squared_distance(x, y, enemy.position.x, enemy.position.y)
+            if distance <= best_distance {
+                best_distance = distance
+                infectivity = enemy.attack.infectivity
+            }
+        }
+        i += 1
+    }
+    infectivity
+}
+
+/// Swings this person's weapon at the closest zombie within reach (damage, knockback, stun).
+fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: GameState, aim_x: f64, aim_y: f64) -> zombie_gate.civilians.Civilian {
+    let reach = this.weapon.reach()
+    if this.attack_cooldown.is_running() || reach <= 0.0 {
+        return this
+    }
+    let reach_squared = reach * reach
+    let best = 1.0e18
+    let best_index = 999999u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() {
+            let distance = zombie_gate.core.squared_distance(this.position.x, this.position.y, enemy.position.x, enemy.position.y)
+            if distance < best && distance < reach_squared {
+                best = distance
+                best_index = i
+            }
+        }
+        i += 1
+    }
+    if best_index < st.enemies.len() {
+        let target = st.enemies[best_index]
+        let target_id = target.id
+        zombie_gate.game.apply_damage(mut st, best_index, this.weapon.damage(), 4)
+        let after = st.enemies[best_index]
+        if after.is_alive() {
+            let dx = after.position.x - this.position.x
+            let dy = after.position.y - this.position.y
+            let distance = std.f64.hypot(dx, dy)
+            if distance > 0.001 {
+                after.position.x += dx / distance * zombie_gate.civilians.KNOCKBACK_DISTANCE
+                after.position.y += dy / distance * zombie_gate.civilians.KNOCKBACK_DISTANCE
+            }
+            after.status.stun_timer = zombie_gate.core.Timer.starting(zombie_gate.civilians.STUN_SECONDS)
+            st.enemies[best_index] = after
+        }
+        zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, aim_x, aim_y)
+        this.attack_cooldown = zombie_gate.core.Timer.starting(this.weapon.cooldown())
+    }
+    this
+}
+
+fn begin_panic(mut st: GameState, mut this: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.Civilian {
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerPanicked, this.variant, this.role.code(), this.snapshot_state_code(), this.position.x, this.position.y, 0.0, 0.0)
+    this.activity = zombie_gate.civilians.Activity.Panicking
+    this.calm_timer = zombie_gate.core.Timer.finished()
+    this
+}
+
+fn guard_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+    // bolt away from the threat, curving around the keep so they don't pin on the wall
+    let ddx = this.position.x - threat.position.x
+    let ddy = this.position.y - threat.position.y
+    let dl = std.f64.hypot(ddx, ddy)
+    let away_x = if dl > 0.001 { ddx / dl } else { 1.0 }
+    let away_y = if dl > 0.001 { ddy / dl } else { 0.0 }
+    let cdx = this.position.x - zombie_gate.core.CASTLE_X
+    let cdy = this.position.y - zombie_gate.core.CASTLE_Y
+    let cl = std.f64.hypot(cdx, cdy)
+    let tangent_x = if cl > 0.001 { -cdy / cl } else { 0.0 }
+    let tangent_y = if cl > 0.001 { cdx / cl } else { 1.0 }
+    let side = if tangent_x * away_x + tangent_y * away_y >= 0.0 { 1.0 } else { -1.0 }
+    let vx0 = away_x * 0.7 + tangent_x * side * 0.6 + cdx * 0.002
+    let vy0 = away_y * 0.7 + tangent_y * side * 0.6 + cdy * 0.002
+    let vl = std.f64.hypot(vx0, vy0)
+    let vx = if vl > 0.001 { vx0 / vl } else { away_x }
+    let vy = if vl > 0.001 { vy0 / vl } else { away_y }
+    let step = zombie_gate.civilians.FLEE_SPEED * delta
+    this.position.x += vx * step
+    this.position.y += vy * step
+    this.distance_walked += step
+    this = this.guard_clamp()
+    this.facing.radians = std.f64.atan2(vy, vx)
+    this
+}
+
+/// Miedoso guard: refuses to use their weapon, bolts, huddles when safe, then creeps back to their post.
+fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+    let scared_now = threat.is_within(zombie_gate.civilians.GUARD_FEAR_RADIUS)
+    match this.activity {
+        .Panicking => {
+            if !threat.is_within(zombie_gate.civilians.SAFE_RADIUS) {
+                this.activity = zombie_gate.civilians.Activity.Huddled
+                this.calm_timer = zombie_gate.core.Timer.starting(zombie_gate.civilians.GUARD_CALM_SECONDS)
+                this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
+            } else {
+                this = guard_flee(mut this, threat, delta)
+            }
+        },
+        .Huddled => {
+            if scared_now {
+                this = begin_panic(mut st, mut this)
+            } else if this.calm_timer.tick(delta) {
+                this.activity = zombie_gate.civilians.Activity.Returning
+            }
+        },
+        .Returning => {
+            if scared_now {
+                this = begin_panic(mut st, mut this)
+            } else if this.move_towards(this.home_position.x, this.home_position.y, zombie_gate.civilians.WALK_SPEED, delta) {
+                this.position.x = this.home_position.x
+                this.position.y = this.home_position.y
+                this.activity = zombie_gate.civilians.Activity.AtEase
+            } else {
+                this = this.guard_clamp()
+            }
+        },
+        _ => {
+            if scared_now {
+                this = begin_panic(mut st, mut this)
+            } else {
+                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.distance_walked += delta
+                this.facing.radians = this.idle_angle()
+            }
+        },
+    }
+    this
+}
+
+/// Brave guard: runs to the threatened stretch of wall (stabbing out from just inside the curtain)
+/// or chases intruders who have breached into the courtyard.
+fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+    if !threat.is_present {
+        if this.activity == zombie_gate.civilians.Activity.Fighting {
+            this.activity = zombie_gate.civilians.Activity.Returning
+        }
+        if this.activity == zombie_gate.civilians.Activity.Returning {
+            if this.move_towards(this.home_position.x, this.home_position.y, zombie_gate.civilians.WALK_SPEED, delta) {
+                this.position.x = this.home_position.x
+                this.position.y = this.home_position.y
+                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.facing.radians = this.idle_angle()
+            } else {
+                this = this.guard_clamp()
+            }
+        } else {
+            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.distance_walked += delta
+            this.facing.radians = this.idle_angle()
+        }
+        return this
+    }
+    let enemy_castle_distance = std.f64.hypot(threat.position.x - zombie_gate.core.CASTLE_X, threat.position.y - zombie_gate.core.CASTLE_Y)
+    let defense_x = threat.position.x
+    let defense_y = threat.position.y
+    if enemy_castle_distance >= zombie_gate.civilians.GUARD_WALL_INNER_RADIUS { // outside the curtain wall
+        let angle = std.f64.atan2(threat.position.y - zombie_gate.core.CASTLE_Y, threat.position.x - zombie_gate.core.CASTLE_X)
+        defense_x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * zombie_gate.civilians.GUARD_DEFENSE_RADIUS
+        defense_y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * zombie_gate.civilians.GUARD_DEFENSE_RADIUS
+    }
+    this.activity = zombie_gate.civilians.Activity.Fighting
+    this.calm_timer = zombie_gate.core.Timer.finished()
+    this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
+    let reach = this.weapon.reach()
+    this = strike_nearest_enemy(mut this, mut st, threat.position.x, threat.position.y)
+    let target_distance = std.f64.hypot(defense_x - this.position.x, defense_y - this.position.y)
+    let in_reach = threat.distance_squared <= reach * reach * 0.55
+    if target_distance > 2.5 && !in_reach {
+        let speed = if enemy_castle_distance < zombie_gate.civilians.GUARD_WALL_INNER_RADIUS { zombie_gate.civilians.GUARD_CHASE_SPEED } else { zombie_gate.civilians.GUARD_WALK_SPEED }
+        this.move_towards(defense_x, defense_y, speed, delta)
+        this = this.guard_clamp()
+    }
+    this
+}
+
+fn camp_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+    // run screaming away from the nearest zombie, weaving in panic and steering off the map edges
+    let ddx = this.position.x - threat.position.x
+    let ddy = this.position.y - threat.position.y
+    let dl = std.f64.hypot(ddx, ddy)
+    let vx = if dl > 0.001 { ddx / dl } else { 1.0 }
+    let vy = if dl > 0.001 { ddy / dl } else { 0.0 }
+    if this.position.x < 80.0 { vx += 0.9 }
+    if this.position.x > 1200.0 { vx -= 0.9 }
+    if this.position.y < 80.0 { vy += 0.9 }
+    if this.position.y > 640.0 { vy -= 0.9 }
+    let wobble = std.f64.sin(this.distance_walked * 0.09 + 1.7) * 0.35
+    let pvx = vx - vy * wobble
+    let pvy = vy + vx * wobble
+    let pl = std.f64.hypot(pvx, pvy)
+    let step = zombie_gate.civilians.FLEE_SPEED * delta
+    let step_x = if pl > 0.001 { pvx / pl } else { vx }
+    let step_y = if pl > 0.001 { pvy / pl } else { vy }
+    this.position.x = zombie_gate.core.clamp_f64(this.position.x + step_x * step, 30.0, 1250.0)
+    this.position.y = zombie_gate.core.clamp_f64(this.position.y + step_y * step, 30.0, 690.0)
+    let cdx = this.position.x - zombie_gate.core.CASTLE_X
+    let cdy = this.position.y - zombie_gate.core.CASTLE_Y
+    let cd = std.f64.hypot(cdx, cdy)
+    if cd > 0.001 && cd < 222.0 {
+        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 222.0
+        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 222.0
+    }
+    this.distance_walked += step
+    this.facing.radians = std.f64.atan2(step_y, step_x)
+    this
+}
+
+fn camp_panic_logic(mut this: zombie_gate.civilians.Civilian, mut st: GameState, threat: zombie_gate.civilians.Threat, watcher_alert: bool, delta: f64) -> zombie_gate.civilians.Civilian {
+    let aware = notices_threat(this, st, threat, watcher_alert)
+    if aware && this.activity != zombie_gate.civilians.Activity.Panicking {
+        this = begin_panic(mut st, mut this)
+    }
+    match this.activity {
+        .Panicking => {
+            if !threat.is_within(zombie_gate.civilians.SAFE_RADIUS) {
+                this.activity = zombie_gate.civilians.Activity.Huddled
+                this.calm_timer = zombie_gate.core.Timer.starting(zombie_gate.civilians.CAMP_CALM_SECONDS)
+                this.facing.radians = std.f64.atan2(this.look_at.y - this.position.y, this.look_at.x - this.position.x)
+            } else {
+                this = camp_flee(mut this, threat, delta)
+            }
+        },
+        .Huddled => {
+            if this.calm_timer.tick(delta) {
+                this.activity = zombie_gate.civilians.Activity.Returning
+            }
+        },
+        .Returning => {
+            if this.move_towards(this.home_position.x, this.home_position.y, zombie_gate.civilians.WALK_SPEED, delta) {
+                this.position.x = this.home_position.x
+                this.position.y = this.home_position.y
+                this.activity = zombie_gate.civilians.Activity.AtEase
+                this.facing.radians = this.idle_angle()
+            }
+        },
+        _ => {
+            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.facing.radians = this.idle_angle()
+        },
+    }
+    this
+}
+
+fn armed_camper_update(mut this: zombie_gate.civilians.Civilian, mut st: GameState, threat: zombie_gate.civilians.Threat, delta: f64) -> zombie_gate.civilians.Civilian {
+    if threat.is_within(zombie_gate.civilians.ENGAGE_RADIUS) {
+        this.activity = zombie_gate.civilians.Activity.Fighting
+        this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
+        this = strike_nearest_enemy(mut this, mut st, threat.position.x, threat.position.y)
+    } else {
+        if this.activity == zombie_gate.civilians.Activity.Fighting { this.activity = zombie_gate.civilians.Activity.AtEase }
+        this.facing.radians = this.idle_angle()
+    }
+    this
+}
+
+fn find_cull_target(st: GameState, observer: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.CullTarget {
+    let target = zombie_gate.civilians.CullTarget.none()
+    let count = st.civilians.len()
+    let i = 0u64
+    while i < count {
+        let other = st.civilians[i]
+        if other.is_present() && other.id != observer.id && other.might_be_infected() && observer.position.within_distance(other.position, zombie_gate.civilians.CULL_NOTICE_RADIUS) {
+            target.is_present = true
+            target.target_id = other.id
+            target.position = other.position
+            return target
+        }
+        i += 1
+    }
+    target
+}
+
+fn execution_reach(person: zombie_gate.civilians.Civilian) -> f64 {
+    if person.weapon == zombie_gate.civilians.Weapon.None { zombie_gate.civilians.CULL_UNARMED_REACH } else { person.weapon.reach() }
+}
+
+/// Walks up to a possibly infected neighbour and puts them down before they can turn.
+fn cull_infected(mut this: zombie_gate.civilians.Civilian, mut st: GameState, target: zombie_gate.civilians.CullTarget, delta: f64) -> zombie_gate.civilians.Civilian {
+    this.facing = zombie_gate.core.Heading.towards(this.position, target.position)
+    this.activity = zombie_gate.civilians.Activity.Fighting
+    let reach = execution_reach(this)
+    if this.position.within_distance(target.position, reach) {
+        if !this.attack_cooldown.is_running() {
+            let count = st.civilians.len()
+            let i = 0u64
+            while i < count {
+                let other = st.civilians[i]
+                if other.id == target.target_id && other.is_present() && other.might_be_infected() {
+                    let executed = other
+                    executed.condition = zombie_gate.civilians.Condition.Executed
+                    st.civilians[i] = executed
+                }
+                i += 1
+            }
+            let cooldown = if this.weapon == zombie_gate.civilians.Weapon.None { zombie_gate.civilians.CULL_UNARMED_COOLDOWN_SECONDS } else { this.weapon.cooldown() }
+            this.attack_cooldown = zombie_gate.core.Timer.starting(cooldown)
+            zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerSwung, this.id.to_i32(), target.target_id.to_i32(), this.weapon.code(), this.position.x, this.position.y, target.position.x, target.position.y)
+            zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.VillagerCulled, this.id.to_i32(), target.target_id.to_i32(), 0, target.position.x, target.position.y, 0.0, 0.0)
+        }
+    } else {
+        this.move_towards(target.position.x, target.position.y, zombie_gate.civilians.WALK_SPEED * 2.0, delta)
+        if this.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+            this = this.guard_clamp()
+        }
+    }
+    this
+}
+
+/// Does any awake lookout see a zombie within their watch radius?
+pub fn lookout_alert(st: GameState) -> bool {
+    let i = 0u64
+    while i < st.civilians.len() {
+        let lookout = st.civilians[i]
+        if lookout.is_healthy() && lookout.role == zombie_gate.civilians.CivilianRole.Lookout {
+            let j = 0u64
+            while j < st.enemies.len() {
+                let enemy = st.enemies[j]
+                if enemy.is_alive() && lookout.position.within_distance(enemy.position, zombie_gate.civilians.WATCH_RADIUS) {
+                    return true
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// One simulation step for a villager or guard. Condition timers (infection / corpse rise) come first,
+/// then a bite check, then the small behaviour routine for their role and nerve.
+fn civilian_tick(mut this: zombie_gate.civilians.Civilian, mut st: GameState, delta: f64) -> zombie_gate.civilians.Civilian {
+    if this.is_turned() {
+        return this
+    }
+    if this.attack_cooldown.is_running() {
+        this.attack_cooldown.tick(delta)
+    }
+    if !this.is_healthy() {
+        return advance_condition(mut this, mut st, delta)
+    }
+    let watcher_alert = lookout_alert(st)
+    let threat = find_threat(this, st)
+    if threat.is_within(zombie_gate.civilians.BITE_RADIUS) {
+        let infectivity = nearest_enemy_infectivity(st, this.position.x, this.position.y)
+        return infect(mut this, mut st, threat.position.x, threat.position.y, infectivity)
+    }
+    if this.can_cull_infected() && !threat.is_within(zombie_gate.civilians.ENGAGE_RADIUS) {
+        let cull_target = find_cull_target(st, this)
+        if cull_target.is_present {
+            return cull_infected(mut this, mut st, cull_target, delta)
+        }
+    }
+    if this.role == zombie_gate.civilians.CivilianRole.CastleGuard {
+        if this.traits.is_miedoso {
+            this = guard_coward_update(mut this, mut st, threat, delta)
+        } else {
+            this = guard_brave_update(mut this, mut st, threat, delta)
+        }
+    } else if this.can_fight() {
+        this = armed_camper_update(mut this, mut st, threat, delta)
+    } else {
+        this = camp_panic_logic(mut this, mut st, threat, watcher_alert, delta)
+    }
+    // bite check after moving
+    if this.is_healthy() {
+        let after = find_threat(this, st)
+        if after.is_within(zombie_gate.civilians.BITE_RADIUS) {
+            let infectivity = nearest_enemy_infectivity(st, this.position.x, this.position.y)
+            this = infect(mut this, mut st, after.position.x, after.position.y, infectivity)
+        }
+    }
+    this
+}
+
+impl Autonomous for zombie_gate.civilians.Civilian {
+    fn advance(mut this: zombie_gate.civilians.Civilian, mut st: GameState, index: u64, delta: f64) -> zombie_gate.civilians.Civilian {
+        let _ = index
+        civilian_tick(mut this, mut st, delta)
+    }
+}

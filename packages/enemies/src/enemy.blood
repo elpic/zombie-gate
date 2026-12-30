@@ -1,0 +1,68 @@
+/// The Enemy entity: its attributes, damage handling, mission step and construction.
+namespace zombie_gate.enemies;
+
+// ── Enemy entity ─────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Enemy {
+    pub life: zombie_gate.core.Life,
+    pub kind: EnemyKind,
+    pub id: u32,
+    pub health: zombie_gate.core.Health,
+    pub movement: Movement,
+    pub position: zombie_gate.core.Position,
+    pub facing: zombie_gate.core.Heading,
+    pub mission: EnemyMission,
+    pub attack: EnemyAttack,
+    pub status: EnemyStatus,
+    pub reward: Bounty,
+    pub armor: Armor,
+    pub splits_on_death: bool,
+    pub gait: Gait,
+    pub variant: i32,
+}
+
+pub fn Enemy.is_alive(this: Enemy) -> bool {
+    this.life == zombie_gate.core.Life.Alive && !this.health.is_depleted()
+}
+
+pub fn Enemy.is_hunting(this: Enemy) -> bool {
+    this.mission.is_hunting()
+}
+
+pub fn Enemy.is_attacking(this: Enemy) -> bool {
+    this.mission.is_attacking()
+}
+
+pub fn Enemy.is_inside_walls(this: Enemy) -> bool {
+    this.mission.is_inside_walls()
+}
+
+/// Applies armor and reduces health; returns the damage actually dealt.
+pub fn Enemy.apply_hit(mut this: Enemy, raw_damage: f64) -> f64 {
+    if !this.is_alive() {
+        return 0.0
+    }
+    let effective = raw_damage * (1.0 - this.armor.reduction)
+    this.health.damage(effective)
+    this.status.flash_timer = zombie_gate.core.Timer.starting(0.16)
+    if this.health.is_depleted() {
+        this.health.current = 0.0
+        this.life = zombie_gate.core.Life.Dead
+    }
+    effective
+}
+
+pub fn Enemy.apply_slow(mut this: Enemy, duration: f64, factor: f64) {
+    if !this.is_alive() {
+        return
+    }
+    if !this.status.slow_timer.is_running() || factor < this.status.slow_factor {
+        this.status.slow_factor = factor
+    }
+    if duration > this.status.slow_timer.remaining {
+        this.status.slow_timer = zombie_gate.core.Timer.starting(duration)
+    }
+}
+
+// ── Construction ─────────────────────────────────────────────────────────────────────────────

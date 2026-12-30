@@ -1,8 +1,0 @@
-namespace zombie_gate.enemies;
-
-@derive(Copy)
-struct PreySpot {
-    is_present: bool,
-    x: f64,
-    y: f64,
-}

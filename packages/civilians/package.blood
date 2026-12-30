@@ -1,0 +1,4 @@
+Package {
+    name: "zombie-gate-civilians"
+    deps: [Dep { name: "zombie-gate-kernel" }]
+}

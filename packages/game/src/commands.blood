@@ -1,0 +1,57 @@
+/// Player command dynamics: building, upgrading and selling towers.
+namespace zombie_gate.game;
+
+fn try_build_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
+    if st.phase == zombie_gate.core.GamePhase.Victory || st.phase == zombie_gate.core.GamePhase.Defeat { return -6 }
+    if pad < 0 || kind < 0 || pad.to_u64() >= zombie_gate.core.PAD_COUNT || kind > 3 { return -1 }
+    let pad_u = pad.to_u64()
+    let existing = st.towers[pad_u]
+    if existing.is_built() { return -3 }
+    let at = zombie_gate.core.Position.at(zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u])
+    let tower = match kind {
+        0 => zombie_gate.towers.tower_from_model(zombie_gate.towers.Watchtower {}, 0, at),
+        1 => zombie_gate.towers.tower_from_model(zombie_gate.towers.Bombard {}, 0, at),
+        2 => zombie_gate.towers.tower_from_model(zombie_gate.towers.FrostSpire {}, 0, at),
+        _ => zombie_gate.towers.tower_from_model(zombie_gate.towers.StormCoil {}, 0, at),
+    }
+    let cost = tower.blueprint.base_cost
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    tower.invested_gold = cost
+    st.towers[pad_u] = tower
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.TowerBuilt, pad, kind, 1, zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u], 0.0, 0.0)
+    record_command(mut st, zombie_gate.core.PlayerCommand.BuildTower { pad: pad, kind: kind })
+    0
+}
+
+fn try_upgrade_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == zombie_gate.core.GamePhase.Defeat { return -6 }
+    if pad < 0 || pad.to_u64() >= zombie_gate.core.PAD_COUNT { return -1 }
+    let pad_u = pad.to_u64()
+    let tower = st.towers[pad_u]
+    if !tower.is_built() { return -2 }
+    if tower.level >= 3 { return -5 }
+    let cost = tower.upgrade_cost()
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    tower.level += 1
+    tower.invested_gold += cost
+    st.towers[pad_u] = tower
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.TowerUpgraded, pad, tower.level, tower.kind.code() - 1, zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u], 0.0, 0.0)
+    record_command(mut st, zombie_gate.core.PlayerCommand.UpgradeTower { pad: pad })
+    0
+}
+
+fn try_sell_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == zombie_gate.core.GamePhase.Defeat { return -6 }
+    if pad < 0 || pad.to_u64() >= zombie_gate.core.PAD_COUNT { return -1 }
+    let pad_u = pad.to_u64()
+    let tower = st.towers[pad_u]
+    if !tower.is_built() { return -2 }
+    let refund = tower.sell_value()
+    st.gold += refund
+    st.towers[pad_u] = zombie_gate.towers.Tower.empty(zombie_gate.core.Position.at(zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u]))
+    zombie_gate.game.emit(mut st, zombie_gate.core.EventKind.TowerSold, pad, refund, tower.kind.code() - 1, zombie_gate.core.PAD_X[pad_u], zombie_gate.core.PAD_Y[pad_u], 0.0, 0.0)
+    record_command(mut st, zombie_gate.core.PlayerCommand.SellTower { pad: pad })
+    0
+}

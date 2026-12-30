@@ -1,0 +1,68 @@
+/// Rebuilds a game from its seed and logged player commands, tick by tick.
+namespace zombie_gate.game;
+
+fn load_u64(bytes: [u8], at: u64) -> u64 {
+    let low = std.bytes.load_u32_le(bytes, at).to_u64()
+    let high = std.bytes.load_u32_le(bytes, at + 4u64).to_u64()
+    low + high * 4294967296u64
+}
+
+fn apply_logged_command(mut st: GameState, command: zombie_gate.core.PlayerCommand) {
+    match command {
+        .BuildTower { pad, kind } => { let _ = try_build_tower(mut st, pad, kind) },
+        .UpgradeTower { pad } => { let _ = try_upgrade_tower(mut st, pad) },
+        .SellTower { pad } => { let _ = try_sell_tower(mut st, pad) },
+        .StartWave => { let _ = try_start_wave(mut st) },
+    }
+}
+
+/// Decodes a saved replay and replays it deterministically.
+pub fn replay_state(bytes: [u8]) -> Option<GameState> {
+    if bytes.len < 28u64 {
+        return .None
+    }
+    let magic = std.bytes.load_u32_le(bytes, 0u64)
+    let version = std.bytes.load_u32_le(bytes, 4u64)
+    if magic != zombie_gate.core.REPLAY_MAGIC || version != zombie_gate.core.REPLAY_VERSION {
+        return .None
+    }
+    let seed = load_u64(bytes, 8u64)
+    let total_ticks = load_u64(bytes, 16u64)
+    let count = std.bytes.load_u32_le(bytes, 24u64).to_u64()
+    let base = 28u64
+    if bytes.len < base + count * 20u64 {
+        return .None
+    }
+    let entries: Vec<zombie_gate.core.LoggedCommand> = Vec.new()
+    let i = 0u64
+    while i < count {
+        let offset = base + i * 20u64
+        let tick = load_u64(bytes, offset)
+        let code = std.bytes.load_u32_le(bytes, offset + 8u64)
+        let pad = std.bytes.load_u32_le(bytes, offset + 12u64).to_i32()
+        let kind = std.bytes.load_u32_le(bytes, offset + 16u64).to_i32()
+        let command = match code {
+            0u32 => zombie_gate.core.PlayerCommand.BuildTower { pad: pad, kind: kind },
+            1u32 => zombie_gate.core.PlayerCommand.UpgradeTower { pad: pad },
+            2u32 => zombie_gate.core.PlayerCommand.SellTower { pad: pad },
+            _ => zombie_gate.core.PlayerCommand.StartWave,
+        }
+        entries.push(zombie_gate.core.LoggedCommand { tick: tick, command: command })
+        i += 1
+    }
+    let st = new_state(seed)
+    let entry_index = 0u64
+    // commands issued before the first tick
+    while entry_index < entries.len() && entries[entry_index].tick <= st.tick_count {
+        apply_logged_command(mut st, entries[entry_index].command)
+        entry_index += 1
+    }
+    while st.tick_count < total_ticks {
+        tick(mut st, zombie_gate.core.FIXED_STEP_SECONDS)
+        while entry_index < entries.len() && entries[entry_index].tick <= st.tick_count {
+            apply_logged_command(mut st, entries[entry_index].command)
+            entry_index += 1
+        }
+    }
+    .Some(st)
+}

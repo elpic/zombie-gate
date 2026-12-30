@@ -134,35 +134,30 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/core/                     namespace zombie_gate.core
-  kernel.blood autonomous.blood game_state.blood
-  values/       life health timer position heading game_phase
-  events/       event_kind event domain_event
-  commands/     player_command logged_command
-src/walls/                    namespace zombie_gate.walls
-  wall_kind.blood wall_segment.blood wall_geometry.blood
-src/enemies/                  namespace zombie_gate.enemies
-  enemy.blood
-  kinds/        enemy_kind gait enemy_blueprint
-  attributes/   enemy_mission movement enemy_attack armor bounty enemy_status prey_spot
-src/towers/                   namespace zombie_gate.towers
-  tower.blood tower_kind.blood tower_stats.blood tower_blueprint.blood tower_model.blood
-  kinds/        watchtower bombard frost_spire storm_coil
-src/projectiles/              namespace zombie_gate.projectiles
-  projectile.blood (Projectile + ProjectileKind) projectile_id.blood pad_reference.blood
-  target_enemy.blood slow_effect.blood projectile_path.blood projectile_motion.blood
-  projectile_impact.blood
-src/civilians/                namespace zombie_gate.civilians
-  civilian.blood
-  types/        civilian_role pose weapon activity infection condition threat
-                person_traits cull_target
-src/dynamics/                 namespace zombie_gate.dynamics
-  state.blood population.blood combat.blood events.blood waves.blood
-  commands.blood replay.blood tick.blood
-src/snapshot/                 namespace zombie_gate.snapshot
+workspace.blood                  Workspace { members: ["packages/*"] }
+
+packages/kernel/       zombie-gate-kernel      (no deps)  namespace zombie_gate.core
+  kernel.blood autonomous? no — kernel.blood values/* events/* commands/*
+packages/walls/        zombie-gate-walls       -> kernel             namespace zombie_gate.walls
+  wall_kind wall_segment wall_geometry
+packages/civilians/    zombie-gate-civilians   -> kernel             namespace zombie_gate.civilians
+  civilian + types/{civilian_role,pose,weapon,activity,infection,condition,threat,person_traits,cull_target}
+packages/enemies/      zombie-gate-enemies     -> kernel,walls,civilians   namespace zombie_gate.enemies
+  enemy + kinds/{enemy_kind,gait,enemy_blueprint} + attributes/{enemy_mission,movement,enemy_attack,armor,bounty,enemy_status}
+packages/towers/       zombie-gate-towers      -> kernel             namespace zombie_gate.towers
+  tower tower_kind tower_stats tower_blueprint tower_model + kinds/{watchtower,bombard,frost_spire,storm_coil}
+packages/projectiles/  zombie-gate-projectiles -> kernel,enemies,towers  namespace zombie_gate.projectiles
+  projectile (Projectile + ProjectileKind) projectile_id pad_reference target_enemy
+  slow_effect projectile_path projectile_motion projectile_impact
+packages/game/         zombie-gate-game        -> kernel,walls,civilians,enemies,towers,projectiles
+  namespace zombie_gate.game (game_state, autonomous, emit, state, population, combat, events,
+  waves, commands, replay, tick, enemy_behavior, tower_behavior, projectile_behavior, civilian_behavior)
+packages/snapshot/     zombie-gate-snapshot    -> kernel,walls,civilians,enemies,towers,projectiles,game
   snapshot.blood replay.blood
-src/api/api.blood             namespace zombie_gate.api (driving port)
-src/tests/*_tests.blood       native tests in zombie_gate.tests.* namespaces
+packages/api/          zombie-gate-api         -> kernel,enemies,towers,game,snapshot
+  api.blood (entry zombie_gate.api.main, ffi symbols)
+packages/tests/        zombie-gate-tests       -> all packages
+  civilians_tests enemies_tests replay_tests snapshot_tests towers_tests
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
 web/world3d.js            Three.js world: procedural castle/terrain/props, towers, GLB zombie characters
@@ -223,8 +218,10 @@ resolve each other directly (`pub fn Bombard.stats(this: Bombard, level: i32) ->
 references into another namespace are written fully qualified at the use site
 (`zombie_gate.core.Position`, `zombie_gate.dynamics.apply_damage(...)`). The compiler tracks
 these symbol references itself, so `blood test src/towers/kinds/storm_coil.blood` selects only the
-tests that reach it. Package-level `deps` are not used yet because `GameState` and the entity
-`tick` methods currently form a package cycle; breaking it needs a small port/context trait. The compiler tracks
+tests that reach it. The project is a Blood workspace of ten packages with explicit `deps` (see tree above).
+World-dependent behaviour (`*_behavior.blood`, `GameState`, `emit`/`publish`, `Autonomous`
+impls) lives in `zombie-gate-game`, keeping the package graph acyclic so builds/tests only reach
+what they declare. The compiler tracks
 these symbol references to build the dependency graph, so targeted test runs are fast, e.g.
 `blood test src/towers/storm_coil.blood` picks only the tests that reach `StormCoil`.
 

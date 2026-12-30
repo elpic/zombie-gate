@@ -1,0 +1,49 @@
+/// Tests: replaying a run from its seed + logged player commands
+namespace zombie_gate.tests.replay;
+
+test "replay from seed and logged commands reproduces the whole run" {
+    let st = zombie_gate.game.new_state(51u64)
+    assert zombie_gate.game.try_build_tower(mut st, 0, 0) == 0
+    assert zombie_gate.game.try_start_wave(mut st) == 0
+    let i = 0u64
+    while i < 140u64 {
+        zombie_gate.game.tick(mut st, zombie_gate.core.FIXED_STEP_SECONDS)
+        i += 1
+    }
+    assert zombie_gate.game.try_build_tower(mut st, 1, 2) == 0
+    assert zombie_gate.game.try_upgrade_tower(mut st, 0) == 0
+    i = 0
+    while i < 110u64 {
+        zombie_gate.game.tick(mut st, zombie_gate.core.FIXED_STEP_SECONDS)
+        i += 1
+    }
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
+    let written = zombie_gate.snapshot.encode_replay(st, mut out)
+    assert written > 0
+    let restored = zombie_gate.game.replay_state(out)
+    let copy = restored.unwrap_or(zombie_gate.game.new_state(0u64))
+    assert copy.seed == st.seed
+    assert copy.tick_count == st.tick_count
+    assert copy.wave == st.wave
+    assert copy.gold == st.gold
+    assert copy.kills == st.kills
+    assert copy.keep_health.current == st.keep_health.current
+    assert copy.enemies.len() == st.enemies.len()
+    assert copy.civilians.len() == st.civilians.len()
+    let e = 0u64
+    while e < st.enemies.len() {
+        assert copy.enemies[e].id == st.enemies[e].id
+        assert copy.enemies[e].position.x == st.enemies[e].position.x
+        assert copy.enemies[e].position.y == st.enemies[e].position.y
+        assert copy.enemies[e].health.current == st.enemies[e].health.current
+        e += 1
+    }
+    let c = 0u64
+    while c < st.civilians.len() {
+        assert copy.civilians[c].id == st.civilians[c].id
+        assert copy.civilians[c].position.x == st.civilians[c].position.x
+        assert copy.civilians[c].position.y == st.civilians[c].position.y
+        c += 1
+    }
+}
