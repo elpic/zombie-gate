@@ -1,115 +1,549 @@
-/// Zombie kinds, spawning, damage, movement helpers and wave composition.
-namespace zombie_gate;
+/// Zombie kinds, blueprints, spawning, combat and the per-zombie simulation step.
+namespace zombie_gate.enemies;
 
-// ── Enemy stats ──────────────────────────────────────────────────────────────────────────────
+// ── Zombie kinds & gait ──────────────────────────────────────────────────────────────────────
 
-fn enemy_def(kind: i32) -> EnemyDef {
-    match kind {
-        0 => EnemyDef { hp: 44.0, speed: 38.0, reward: 7, gate_dmg: 6, armor: 0.0 },
-        1 => EnemyDef { hp: 30.0, speed: 66.0, reward: 9, gate_dmg: 5, armor: 0.0 },
-        2 => EnemyDef { hp: 210.0, speed: 26.0, reward: 26, gate_dmg: 18, armor: 0.0 },
-        3 => EnemyDef { hp: 90.0, speed: 31.0, reward: 15, gate_dmg: 10, armor: 0.0 },
-        4 => EnemyDef { hp: 1800.0, speed: 28.0, reward: 250, gate_dmg: 60, armor: 0.0 },
-        5 => EnemyDef { hp: 32.0, speed: 86.0, reward: 10, gate_dmg: 4, armor: 0.0 },
-        6 => EnemyDef { hp: 46.0, speed: 44.0, reward: 8, gate_dmg: 6, armor: 0.0 },
-        _ => EnemyDef { hp: 120.0, speed: 34.0, reward: 20, gate_dmg: 12, armor: 0.25 },
+@derive(Copy, Eq)
+enum EnemyKind {
+    Shambler,
+    Runner,
+    Brute,
+    Bloater,
+    Gatebreaker,
+    Sprinter,
+    Turned,
+    FallenGuard,
+}
+
+pub fn EnemyKind.code(this: EnemyKind) -> i32 {
+    match this {
+        .Shambler => 0,
+        .Runner => 1,
+        .Brute => 2,
+        .Bloater => 3,
+        .Gatebreaker => 4,
+        .Sprinter => 5,
+        .Turned => 6,
+        .FallenGuard => 7,
     }
 }
 
-// ── Spawning & combat ──────────────────────────────────────────────────────────────────────────
-
-fn wave_hp_scale(wave: i32) -> f64 {
-    let w = (wave - 1).to_f64()
-    if w < 0.0 { return 1.0 }
-    1.0 + 0.115 * w + 0.0105 * w * w
+pub fn EnemyKind.from_code(code: i32) -> EnemyKind {
+    match code {
+        1 => .Runner,
+        2 => .Brute,
+        3 => .Bloater,
+        4 => .Gatebreaker,
+        5 => .Sprinter,
+        6 => .Turned,
+        7 => .FallenGuard,
+        _ => .Shambler,
+    }
 }
 
-fn spawn_enemy_at(mut st: GameState, kind: i32, x: f64, y: f64, gx: f64, gy: f64, hp_mult: f64, speed_mult: f64) -> u32 {
-    if st.enemies.len() >= MAX_ENEMIES {
-        return 0u32
+/// Individual pace of a zombie, rolled at spawn (bosses keep a steady stride).
+@derive(Copy, Eq)
+enum Gait {
+    Slow,
+    Normal,
+    Fast,
+}
+
+pub fn Gait.code(this: Gait) -> i32 {
+    match this {
+        .Slow => 0,
+        .Normal => 1,
+        .Fast => 2,
     }
-    let def = enemy_def(kind)
-    // Individual gait trait: 0 slow, 1 normal, 2 fast. Bosses keep a steady stride.
-    let roll = st.rng.unit()
-    let trait = if kind == 4 { 1 } else if roll < 0.26 { 0 } else if roll < 0.72 { 1 } else { 2 }
-    let tr_speed = if trait == 0 { 0.8 } else if trait == 2 { 1.3 } else { 1.0 }
-    let tr_hp = if trait == 0 { 1.12 } else if trait == 2 { 0.88 } else { 1.0 }
-    let variant = if kind == 0 {
+}
+
+pub fn Gait.speed_multiplier(this: Gait) -> f64 {
+    match this {
+        .Slow => 0.8,
+        .Fast => 1.3,
+        .Normal => 1.0,
+    }
+}
+
+pub fn Gait.health_multiplier(this: Gait) -> f64 {
+    match this {
+        .Slow => 1.12,
+        .Fast => 0.88,
+        .Normal => 1.0,
+    }
+}
+
+pub fn Gait.roll(roll: f64) -> Gait {
+    if roll < 0.26 { Gait.Slow } else if roll < 0.72 { Gait.Normal } else { Gait.Fast }
+}
+
+/// Immutable content describing a zombie kind (data lives with the kind it describes).
+@derive(Copy)
+pub struct EnemyBlueprint {
+    health: f64,
+    movement_speed: f64,
+    reward_gold: i32,
+    keep_damage: i32,
+    wall_damage: f64,
+    armor: f64,
+    infectivity: f64,
+}
+
+pub fn EnemyKind.blueprint(this: EnemyKind) -> EnemyBlueprint {
+    match this {
+        .Shambler => EnemyBlueprint { health: 44.0, movement_speed: 38.0, reward_gold: 7, keep_damage: 6, wall_damage: 5.5, armor: 0.0, infectivity: 1.0 },
+        .Runner => EnemyBlueprint { health: 30.0, movement_speed: 66.0, reward_gold: 9, keep_damage: 5, wall_damage: 4.0, armor: 0.0, infectivity: 0.95 },
+        .Brute => EnemyBlueprint { health: 210.0, movement_speed: 26.0, reward_gold: 26, keep_damage: 18, wall_damage: 18.0, armor: 0.0, infectivity: 0.7 },
+        .Bloater => EnemyBlueprint { health: 90.0, movement_speed: 31.0, reward_gold: 15, keep_damage: 10, wall_damage: 9.0, armor: 0.0, infectivity: 1.8 },
+        .Gatebreaker => EnemyBlueprint { health: 1800.0, movement_speed: 28.0, reward_gold: 250, keep_damage: 60, wall_damage: 30.0, armor: 0.0, infectivity: 2.4 },
+        .Sprinter => EnemyBlueprint { health: 32.0, movement_speed: 86.0, reward_gold: 10, keep_damage: 4, wall_damage: 4.0, armor: 0.0, infectivity: 1.1 },
+        .Turned => EnemyBlueprint { health: 46.0, movement_speed: 44.0, reward_gold: 8, keep_damage: 6, wall_damage: 5.0, armor: 0.0, infectivity: 1.0 },
+        .FallenGuard => EnemyBlueprint { health: 120.0, movement_speed: 34.0, reward_gold: 20, keep_damage: 12, wall_damage: 12.0, armor: 0.25, infectivity: 0.85 },
+    }
+}
+
+// ── Enemy entity ─────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Enemy {
+    pub life: zombie_gate.Life,
+    pub kind: EnemyKind,
+    pub id: u32,
+    pub health: zombie_gate.Health,
+    pub movement_speed: f64,
+    pub distance_walked: f64,
+    pub x: f64,
+    pub y: f64,
+    pub goal_x: f64,
+    pub goal_y: f64,
+    pub wall_goal_x: f64,
+    pub wall_goal_y: f64,
+    pub is_hunting_prey: bool,
+    pub is_inside_walls: bool,
+    pub is_seeking_breach: bool,
+    pub is_attacking_wall: bool,
+    pub wall_segment_index: i32,
+    pub attack_cooldown: zombie_gate.Timer,
+    pub feeding_timer: zombie_gate.Timer,
+    pub stun_timer: zombie_gate.Timer,
+    pub facing_angle: f64,
+    pub slow_timer: zombie_gate.Timer,
+    pub slow_factor: f64,
+    pub flash_timer: zombie_gate.Timer,
+    pub reward_gold: i32,
+    pub keep_damage: i32,
+    pub wall_damage: f64,
+    pub armor: f64,
+    pub can_split: bool,
+    pub gait: Gait,
+    pub variant: i32,
+    pub infectivity: f64,
+}
+
+pub fn Enemy.is_alive(this: Enemy) -> bool {
+    this.life == zombie_gate.Life.Alive && !this.health.is_depleted()
+}
+
+/// Applies armor and reduces health; returns the damage actually dealt.
+pub fn Enemy.apply_hit(mut this: Enemy, raw_damage: f64) -> f64 {
+    if !this.is_alive() {
+        return 0.0
+    }
+    let effective = raw_damage * (1.0 - this.armor)
+    this.health.damage(effective)
+    this.flash_timer = zombie_gate.Timer.starting(0.16)
+    if this.health.is_depleted() {
+        this.health.current = 0.0
+        this.life = zombie_gate.Life.Dead
+    }
+    effective
+}
+
+pub fn Enemy.apply_slow(mut this: Enemy, duration: f64, factor: f64) {
+    if !this.is_alive() {
+        return
+    }
+    if !this.slow_timer.is_running() || factor < this.slow_factor {
+        this.slow_factor = factor
+    }
+    if duration > this.slow_timer.remaining {
+        this.slow_timer = zombie_gate.Timer.starting(duration)
+    }
+}
+
+/// One simulation step for this zombie: status timers, attacking walls/keep, prey seeking and movement.
+pub fn Enemy.tick(mut this: Enemy, mut st: zombie_gate.GameState, enemy_index: u64, delta: f64) -> Enemy {
+    if !this.is_alive() {
+        return this
+    }
+    if this.flash_timer.is_running() {
+        this.flash_timer.tick(delta)
+    }
+    if this.slow_timer.is_running() {
+        if this.slow_timer.tick(delta) {
+            this.slow_factor = 1.0
+        }
+    }
+    if this.is_attacking_wall {
+        if this.is_inside_walls {
+            // clawing at the keep
+            if this.attack_cooldown.tick(delta) {
+                this.attack_cooldown = zombie_gate.Timer.starting(zombie_gate.walls.KEEP_ATTACK_INTERVAL)
+                let damage = this.keep_damage
+                let kind = this.kind.code()
+                st.keep_health.damage(damage.to_f64())
+                zombie_gate.emit(mut st, zombie_gate.EventKind.KeepStruck, kind, damage, 0, zombie_gate.CASTLE_X, zombie_gate.CASTLE_Y, this.x, this.y)
+                if st.keep_health.is_depleted() {
+                    st.keep_health.current = 0.0
+                    st.phase = zombie_gate.GamePhase.Defeat
+                    zombie_gate.emit(mut st, zombie_gate.EventKind.Defeat, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                }
+            }
+        } else {
+            let segment_index = if this.wall_segment_index >= 0 { this.wall_segment_index.to_u64() } else { 0u64 }
+            if segment_index < zombie_gate.walls.SEGMENT_COUNT && st.wall_segments[segment_index].is_standing() {
+                // tearing at a timber gate or a stone wall stretch
+                if this.attack_cooldown.tick(delta) {
+                    this.attack_cooldown = zombie_gate.Timer.starting(zombie_gate.walls.ATTACK_INTERVAL)
+                    let segment = st.wall_segments[segment_index]
+                    let wall_damage = this.wall_damage
+                    let segment_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
+                    let wall_x = zombie_gate.CASTLE_X + std.f64.cos(segment_angle) * zombie_gate.walls.wall_contact_radius(segment_angle)
+                    let wall_y = zombie_gate.CASTLE_Y + std.f64.sin(segment_angle) * zombie_gate.walls.wall_contact_radius(segment_angle)
+                    let broke = segment.take_damage(wall_damage)
+                    st.wall_segments[segment_index] = segment
+                    if broke {
+                        zombie_gate.emit(mut st, zombie_gate.EventKind.WallBreached, this.wall_segment_index, segment.kind.code(), 0, wall_x, wall_y, 0.0, 0.0)
+                        this.is_attacking_wall = false
+                        this.is_inside_walls = true
+                        this.is_seeking_breach = true
+                    } else {
+                        // chips fly exactly where this zombie is clawing, not at the segment centre
+                        let zombie_angle = std.f64.atan2(this.y - zombie_gate.CASTLE_Y, this.x - zombie_gate.CASTLE_X)
+                        let contact_radius = zombie_gate.walls.wall_contact_radius(zombie_angle)
+                        let hit_x = zombie_gate.CASTLE_X + std.f64.cos(zombie_angle) * contact_radius
+                        let hit_y = zombie_gate.CASTLE_Y + std.f64.sin(zombie_angle) * contact_radius
+                        zombie_gate.emit(mut st, zombie_gate.EventKind.WallDamaged, this.wall_segment_index, (wall_damage * 10.0).to_i32(), segment.kind.code(), hit_x, hit_y, 0.0, 0.0)
+                    }
+                }
+            } else {
+                this.is_attacking_wall = false
+                this.is_inside_walls = true
+                this.is_seeking_breach = true
+            }
+        }
+        return this
+    }
+    if this.feeding_timer.is_running() || this.stun_timer.is_running() {
+        // feeding on a victim or knocked back by a club: stationary for a moment
+        if this.feeding_timer.is_running() {
+            this.feeding_timer.tick(delta)
+        }
+        if this.stun_timer.is_running() {
+            this.stun_timer.tick(delta)
+        }
+        return this
+    }
+    // prey: while someone sleeps, every zombie shuffles toward them; once they are bitten/gone,
+    // chase any awake villager nearby, otherwise press on to the castle wall
+    let sleeper_x = 0.0
+    let sleeper_y = 0.0
+    let sleeper_found = false
+    let ci = 0u64
+    while ci < st.civilians.len() {
+        let citizen = st.civilians[ci]
+        if citizen.is_sleeping_prey() {
+            sleeper_found = true
+            sleeper_x = citizen.x
+            sleeper_y = citizen.y
+        }
+        ci += 1
+    }
+    let hunting = false
+    if this.is_inside_walls {
+        if this.is_seeking_breach {
+            // head for the middle of the breach, then step inside toward the keep
+            let segment_index = if this.wall_segment_index >= 0 { this.wall_segment_index } else { 0 }
+            let segment_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
+            let gap_radius = zombie_gate.walls.wall_contact_radius(segment_angle) - 6.0
+            this.goal_x = zombie_gate.CASTLE_X + std.f64.cos(segment_angle) * gap_radius
+            this.goal_y = zombie_gate.CASTLE_Y + std.f64.sin(segment_angle) * gap_radius
+            if zombie_gate.squared_distance(this.x, this.y, this.goal_x, this.goal_y) < 225.0 { this.is_seeking_breach = false }
+        } else {
+            let angle = std.f64.atan2(this.y - zombie_gate.CASTLE_Y, this.x - zombie_gate.CASTLE_X)
+            this.goal_x = zombie_gate.CASTLE_X + std.f64.cos(angle) * zombie_gate.walls.KEEP_RADIUS
+            this.goal_y = zombie_gate.CASTLE_Y + std.f64.sin(angle) * zombie_gate.walls.KEEP_RADIUS
+        }
+        hunting = false
+    } else if sleeper_found {
+        this.goal_x = sleeper_x
+        this.goal_y = sleeper_y
+        hunting = true
+    } else {
+        let best_distance = zombie_gate.civilians.AGGRO_DISTANCE_SQUARED
+        let best_x = 0.0
+        let best_y = 0.0
+        let ci2 = 0u64
+        while ci2 < st.civilians.len() {
+            let citizen = st.civilians[ci2]
+            if citizen.is_awake_prey() {
+                let distance = zombie_gate.squared_distance(this.x, this.y, citizen.x, citizen.y)
+                if distance < best_distance {
+                    best_distance = distance
+                    best_x = citizen.x
+                    best_y = citizen.y
+                }
+            }
+            ci2 += 1
+        }
+        if best_distance < zombie_gate.civilians.AGGRO_DISTANCE_SQUARED {
+            this.goal_x = best_x
+            this.goal_y = best_y
+            hunting = true
+        } else {
+            this.goal_x = this.wall_goal_x
+            this.goal_y = this.wall_goal_y
+            hunting = false
+        }
+    }
+    this.is_hunting_prey = hunting
+    let speed = this.movement_speed * (if this.slow_timer.is_running() { this.slow_factor } else { 1.0 }) * (if hunting { zombie_gate.civilians.HUNT_SPEED_MULTIPLIER } else { 1.0 })
+    let dx = this.goal_x - this.x
+    let dy = this.goal_y - this.y
+    let distance = std.f64.hypot(dx, dy)
+    let ux = if distance > 0.001 { dx / distance } else { 0.0 }
+    let uy = if distance > 0.001 { dy / distance } else { 0.0 }
+    // soft separation from neighbours so the horde spreads out like a crowd
+    let sx_sum = 0.0
+    let sy_sum = 0.0
+    let n_all = st.enemies.len()
+    let j = 0u64
+    while j < n_all {
+        if j != enemy_index {
+            let other = st.enemies[j]
+            if other.is_alive() {
+                let ddx = this.x - other.x
+                let ddy = this.y - other.y
+                let d2 = ddx * ddx + ddy * ddy
+                if d2 > 0.01 && d2 < zombie_gate.SEPARATION_RADIUS_SQUARED {
+                    let dd = std.f64.sqrt(d2)
+                    let w = (zombie_gate.SEPARATION_RADIUS - dd) / zombie_gate.SEPARATION_RADIUS
+                    sx_sum += (ddx / dd) * w
+                    sy_sum += (ddy / dd) * w
+                }
+            }
+        }
+        j += 1
+    }
+    let vx0 = ux + sx_sum * 0.85
+    let vy0 = uy + sy_sum * 0.85
+    let vl = std.f64.hypot(vx0, vy0)
+    let vx = if vl > 0.0001 { vx0 / vl } else { ux }
+    let vy = if vl > 0.0001 { vy0 / vl } else { uy }
+    // slide around raised tower pads instead of walking through them
+    let pk = 0u64
+    while pk < zombie_gate.PAD_COUNT {
+        let pdx = this.x - zombie_gate.PAD_X[pk]
+        let pdy = this.y - zombie_gate.PAD_Y[pk]
+        let pd2 = pdx * pdx + pdy * pdy
+        if pd2 > 0.01 && pd2 < zombie_gate.PAD_AVOIDANCE_RADIUS_SQUARED {
+            let pd = std.f64.sqrt(pd2)
+            let rx = pdx / pd
+            let ry = pdy / pd
+            let into = vx * rx + vy * ry
+            if into < 0.0 {
+                let tx0 = -ry
+                let ty0 = rx
+                let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                let tx = tx0 * side
+                let ty = ty0 * side
+                let w = zombie_gate.clamp_f64((zombie_gate.PAD_AVOIDANCE_RADIUS - pd) / (zombie_gate.PAD_AVOIDANCE_RADIUS - zombie_gate.PAD_CLEARANCE), 0.0, 1.0)
+                let k = 0.4 + 0.6 * w
+                let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                let nl = std.f64.hypot(nvx, nvy)
+                if nl > 0.0001 {
+                    vx = nvx / nl
+                    vy = nvy / nl
+                }
+            }
+            if pd < zombie_gate.PAD_CLEARANCE {
+                let push = (zombie_gate.PAD_CLEARANCE - pd) * 0.5
+                this.x += rx * push
+                this.y += ry * push
+            }
+        }
+        pk += 1
+    }
+    // slide around the walled mausoleum crypts
+    let ck = 0u64
+    while ck < zombie_gate.CRYPT_COUNT {
+        let pdx = this.x - zombie_gate.CRYPT_X[ck]
+        let pdy = this.y - zombie_gate.CRYPT_Y[ck]
+        let pd2 = pdx * pdx + pdy * pdy
+        if pd2 > 0.01 && pd2 < zombie_gate.CRYPT_AVOIDANCE_RADIUS_SQUARED {
+            let pd = std.f64.sqrt(pd2)
+            let rx = pdx / pd
+            let ry = pdy / pd
+            let into = vx * rx + vy * ry
+            if into < 0.0 {
+                let tx0 = -ry
+                let ty0 = rx
+                let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                let tx = tx0 * side
+                let ty = ty0 * side
+                let w = zombie_gate.clamp_f64((zombie_gate.CRYPT_AVOIDANCE_RADIUS - pd) / (zombie_gate.CRYPT_AVOIDANCE_RADIUS - zombie_gate.CRYPT_CLEARANCE), 0.0, 1.0)
+                let k = 0.4 + 0.6 * w
+                let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                let nl = std.f64.hypot(nvx, nvy)
+                if nl > 0.0001 {
+                    vx = nvx / nl
+                    vy = nvy / nl
+                }
+            }
+            if pd < zombie_gate.CRYPT_CLEARANCE {
+                let push = (zombie_gate.CRYPT_CLEARANCE - pd) * 0.5
+                this.x += rx * push
+                this.y += ry * push
+            }
+        }
+        ck += 1
+    }
+    this.x += vx * speed * delta
+    this.y += vy * speed * delta
+    this.distance_walked += speed * delta
+    this.facing_angle = std.f64.atan2(vy, vx)
+    let goal_distance = zombie_gate.squared_distance(this.x, this.y, this.goal_x, this.goal_y)
+    let castle_distance = zombie_gate.squared_distance(this.x, this.y, zombie_gate.CASTLE_X, zombie_gate.CASTLE_Y)
+    let zombie_angle = std.f64.atan2(this.y - zombie_gate.CASTLE_Y, this.x - zombie_gate.CASTLE_X)
+    let contact_radius = zombie_gate.walls.wall_contact_radius(zombie_angle)
+    if this.is_inside_walls {
+        if castle_distance <= zombie_gate.walls.KEEP_RADIUS * zombie_gate.walls.KEEP_RADIUS {
+            this.is_attacking_wall = true
+            this.attack_cooldown = zombie_gate.Timer.starting(0.45)
+        }
+        return this
+    }
+    if !hunting && (goal_distance <= 100.0 || castle_distance <= contact_radius * contact_radius) {
+        // at the wall: stay here and tear at this segment, unless it is already broken
+        let segment_index = if this.wall_segment_index >= 0 { this.wall_segment_index.to_u64() } else { 0u64 }
+        if segment_index < zombie_gate.walls.SEGMENT_COUNT && st.wall_segments[segment_index].is_standing() {
+            // snap onto the wall face so nobody overshoots into the masonry
+            if castle_distance < contact_radius * contact_radius && castle_distance > 0.0001 {
+                let current_radius = std.f64.sqrt(castle_distance)
+                this.x = zombie_gate.CASTLE_X + (this.x - zombie_gate.CASTLE_X) / current_radius * contact_radius
+                this.y = zombie_gate.CASTLE_Y + (this.y - zombie_gate.CASTLE_Y) / current_radius * contact_radius
+            }
+            this.is_attacking_wall = true
+            this.attack_cooldown = zombie_gate.Timer.starting(0.5)
+        } else {
+            this.is_inside_walls = true
+            this.is_attacking_wall = false
+            this.is_seeking_breach = true
+        }
+    }
+    this
+}
+
+// ── Spawning ─────────────────────────────────────────────────────────────────────────────────
+
+pub fn wave_health_scale(wave: i32) -> f64 {
+    let steps = (wave - 1).to_f64()
+    if steps < 0.0 { return 1.0 }
+    1.0 + 0.115 * steps + 0.0105 * steps * steps
+}
+
+/// Builds a zombie from its kind blueprint, rolling gait and variant, scaled for the current wave.
+pub fn Enemy.spawn(mut st: zombie_gate.GameState, kind: EnemyKind, x: f64, y: f64, goal_x: f64, goal_y: f64, health_multiplier: f64, speed_multiplier: f64) -> Enemy {
+    let blueprint = kind.blueprint()
+    let gait = if kind == EnemyKind.Gatebreaker { Gait.Normal } else { Gait.roll(st.rng.unit()) }
+    let variant = if kind == EnemyKind.Shambler {
         if st.rng.unit() < 0.62 { 0 } else { 1 }
-    } else if kind == 6 {
+    } else if kind == EnemyKind.Turned {
         st.rng.below(4u64).to_i32()
     } else {
         0
     }
-    let hp = def.hp * wave_hp_scale(st.wave) * hp_mult * tr_hp
-    let gang = std.f64.atan2(gy - CASTLE_Y, gx - CASTLE_X)
-    let gnorm = if gang < 0.0 { gang + 6.283185307179586 } else { gang }
-    let seg = (std.f64.round(gnorm / SEG_ARC).to_u64() % WALL_SEG_N).to_i32()
-    let dist = std.f64.hypot(gx - x, gy - y)
-    let norm = clamp_f64(dist / REF_DIST, 0.55, 1.75)
-    let ang = std.f64.atan2(gy - y, gx - x)
-    let id = st.next_id
-    st.next_id += 1
-    st.enemies.push(Enemy {
-        alive: true,
+    let maximum_health = blueprint.health * wave_health_scale(st.wave) * health_multiplier * gait.health_multiplier()
+    let distance = std.f64.hypot(goal_x - x, goal_y - y)
+    let distance_scale = zombie_gate.clamp_f64(distance / zombie_gate.REFERENCE_DISTANCE, 0.55, 1.75)
+    let id = st.next_enemy_id
+    st.next_enemy_id += 1
+    Enemy {
+        life: zombie_gate.Life.Alive,
         kind: kind,
         id: id,
-        hp: hp,
-        max_hp: hp,
-        speed: def.speed * speed_mult * norm * tr_speed,
-        t: 0.0,
+        health: zombie_gate.Health.full(maximum_health),
+        movement_speed: blueprint.movement_speed * speed_multiplier * distance_scale * gait.speed_multiplier(),
+        distance_walked: 0.0,
         x: x,
         y: y,
-        gx: gx,
-        gy: gy,
-        wgx: gx,
-        wgy: gy,
-        hunting: false,
-        inside: false,
-        through: false,
-        attacking: false,
-        seg: seg,
-        atk_cd: 0.0,
-        feed_t: 0.0,
-        stun_t: 0.0,
-        angle: ang,
-        slow_t: 0.0,
+        goal_x: goal_x,
+        goal_y: goal_y,
+        wall_goal_x: goal_x,
+        wall_goal_y: goal_y,
+        is_hunting_prey: false,
+        is_inside_walls: false,
+        is_seeking_breach: false,
+        is_attacking_wall: false,
+        wall_segment_index: zombie_gate.walls.wall_segment_index(goal_x, goal_y),
+        attack_cooldown: zombie_gate.Timer.finished(),
+        feeding_timer: zombie_gate.Timer.finished(),
+        stun_timer: zombie_gate.Timer.finished(),
+        facing_angle: std.f64.atan2(goal_y - y, goal_x - x),
+        slow_timer: zombie_gate.Timer.finished(),
         slow_factor: 1.0,
-        flash_t: 0.0,
-        reward: def.reward,
-        gate_dmg: def.gate_dmg,
-        split_ok: true,
-        trait: trait,
+        flash_timer: zombie_gate.Timer.finished(),
+        reward_gold: blueprint.reward_gold,
+        keep_damage: blueprint.keep_damage,
+        wall_damage: blueprint.wall_damage,
+        armor: blueprint.armor,
+        can_split: true,
+        gait: gait,
         variant: variant,
-    })
+        infectivity: blueprint.infectivity,
+    }
+}
+
+/// Builds a zombie, assigns its id and pushes it into the simulation.
+pub fn spawn_enemy_at(mut st: zombie_gate.GameState, kind: EnemyKind, x: f64, y: f64, goal_x: f64, goal_y: f64, health_multiplier: f64, speed_multiplier: f64) -> u32 {
+    if st.enemies.len() >= zombie_gate.MAX_ENEMIES {
+        return 0u32
+    }
+    let enemy = Enemy.spawn(mut st, kind, x, y, goal_x, goal_y, health_multiplier, speed_multiplier)
+    let id = enemy.id
+    st.enemies.push(enemy)
     id
 }
 
 /// Spawn anywhere around the map perimeter and steer toward a random point on the castle wall.
-fn spawn_wave_enemy(mut st: GameState, kind: i32) -> u32 {
-    let a = st.rng.unit() * 6.283185307179586
-    let c = std.f64.cos(a)
-    let s = std.f64.sin(a)
-    let ac = if c < 0.0 { -c } else { c }
-    let asn = if s < 0.0 { -s } else { s }
-    let rs_x = if ac > 0.0001 { SPAWN_HW / ac } else { 1000000.0 }
-    let rs_y = if asn > 0.0001 { SPAWN_HH / asn } else { 1000000.0 }
-    let r0 = (if rs_x < rs_y { rs_x } else { rs_y }) + 12.0
-    let sx = CASTLE_X + c * r0
-    let sy = CASTLE_Y + s * r0
-    let ga = a + (st.rng.unit() - 0.5) * 0.95
-    let gr = wall_contact_radius(ga)
-    let gx = CASTLE_X + std.f64.cos(ga) * gr
-    let gy = CASTLE_Y + std.f64.sin(ga) * gr
-    spawn_enemy_at(mut st, kind, sx, sy, gx, gy, 1.0, 1.0)
+pub fn spawn_wave_enemy(mut st: zombie_gate.GameState, kind: EnemyKind) -> u32 {
+    let angle = st.rng.unit() * 6.283185307179586
+    let cosine = std.f64.cos(angle)
+    let sine = std.f64.sin(angle)
+    let abs_cosine = if cosine < 0.0 { -cosine } else { cosine }
+    let abs_sine = if sine < 0.0 { -sine } else { sine }
+    let reach_x = if abs_cosine > 0.0001 { zombie_gate.SPAWN_HALF_WIDTH / abs_cosine } else { 1000000.0 }
+    let reach_y = if abs_sine > 0.0001 { zombie_gate.SPAWN_HALF_HEIGHT / abs_sine } else { 1000000.0 }
+    let spawn_radius = (if reach_x < reach_y { reach_x } else { reach_y }) + 12.0
+    let start_x = zombie_gate.CASTLE_X + cosine * spawn_radius
+    let start_y = zombie_gate.CASTLE_Y + sine * spawn_radius
+    let goal_angle = angle + (st.rng.unit() - 0.5) * 0.95
+    let goal_radius = zombie_gate.walls.wall_contact_radius(goal_angle)
+    let goal_x = zombie_gate.CASTLE_X + std.f64.cos(goal_angle) * goal_radius
+    let goal_y = zombie_gate.CASTLE_Y + std.f64.sin(goal_angle) * goal_radius
+    spawn_enemy_at(mut st, kind, start_x, start_y, goal_x, goal_y, 1.0, 1.0)
 }
 
-fn find_enemy_idx(st: GameState, id: u32) -> i32 {
+// ── Damage ───────────────────────────────────────────────────────────────────────────────────
+
+pub fn find_enemy_idx(st: zombie_gate.GameState, id: u32) -> i32 {
     let i = 0u64
-    let n = st.enemies.len()
-    while i < n {
-        let e = st.enemies[i]
-        if e.alive && e.id == id {
+    let count = st.enemies.len()
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && enemy.id == id {
             return i.to_i32()
         }
         i += 1
@@ -117,166 +551,156 @@ fn find_enemy_idx(st: GameState, id: u32) -> i32 {
     -1
 }
 
-fn apply_slow(mut st: GameState, idx: u64, slow_t: f64, factor: f64) {
-    let e = st.enemies[idx]
-    if !e.alive { return }
-    if e.slow_t <= 0.0 || factor < e.slow_factor {
-        e.slow_factor = factor
-    }
-    if slow_t > e.slow_t {
-        e.slow_t = slow_t
-    }
-    st.enemies[idx] = e
+pub fn apply_slow(mut st: zombie_gate.GameState, enemy_index: u64, duration: f64, factor: f64) {
+    let enemy = st.enemies[enemy_index]
+    enemy.apply_slow(duration, factor)
+    st.enemies[enemy_index] = enemy
 }
 
-fn apply_damage(mut st: GameState, idx: u64, dmg: f64, src_kind: i32) {
-    if idx >= st.enemies.len() { return }
-    let e = st.enemies[idx]
-    if !e.alive { return }
-    let eff = dmg * (1.0 - enemy_def(e.kind).armor)
-    e.hp -= eff
-    e.flash_t = 0.16
-    let dmg_i = std.f64.round(eff).to_i32()
-    emit(mut st, EV_HIT, src_kind, dmg_i, e.kind, e.x, e.y, 0.0, 0.0)
-    if e.hp <= 0.0 {
-        e.hp = 0.0
-        e.alive = false
-        let reward = e.reward
-        let kind = e.kind
-        let ex = e.x
-        let ey = e.y
-        let egx = e.gx
-        let egy = e.gy
-        let split_ok = e.split_ok && kind == 3
-        st.enemies[idx] = e
+pub fn apply_damage(mut st: zombie_gate.GameState, enemy_index: u64, raw_damage: f64, source_kind: i32) {
+    if enemy_index >= st.enemies.len() { return }
+    let enemy = st.enemies[enemy_index]
+    if !enemy.is_alive() { return }
+    let effective = enemy.apply_hit(raw_damage)
+    let rounded_damage = std.f64.round(effective).to_i32()
+    zombie_gate.emit(mut st, zombie_gate.EventKind.EnemyHit, source_kind, rounded_damage, enemy.kind.code(), enemy.x, enemy.y, 0.0, 0.0)
+    if enemy.life == zombie_gate.Life.Dead {
+        let reward = enemy.reward_gold
+        let kind = enemy.kind
+        let ex = enemy.x
+        let ey = enemy.y
+        let egx = enemy.goal_x
+        let egy = enemy.goal_y
+        let splits = enemy.can_split && kind == EnemyKind.Bloater
+        st.enemies[enemy_index] = enemy
         st.kills += 1
         st.score += (reward * 10).to_u32()
         st.gold += reward
-        emit(mut st, EV_DIE, kind, reward, 0, ex, ey, 0.0, 0.0)
-        if split_ok && st.enemies.len() < MAX_ENEMIES - 2 {
-            emit(mut st, EV_SPLIT, 2, 0, 0, ex, ey, 0.0, 0.0)
-            let s: i32 = 0
-            while s < 2 {
-                let off = if s == 0 { -14.0 } else { 14.0 }
-                let nid = spawn_enemy_at(mut st, 0, ex + off, ey + 8.0, egx + off, egy + 8.0, 0.45, 1.05)
-                if nid != 0u32 {
-                    let ni = st.enemies.len() - 1
-                    let ne = st.enemies[ni]
-                    ne.reward = 3
-                    ne.gate_dmg = 7
-                    st.enemies[ni] = ne
+        zombie_gate.emit(mut st, zombie_gate.EventKind.EnemyDied, kind.code(), reward, 0, ex, ey, 0.0, 0.0)
+        if splits && st.enemies.len() < zombie_gate.MAX_ENEMIES - 2 {
+            zombie_gate.emit(mut st, zombie_gate.EventKind.BloaterSplit, 2, 0, 0, ex, ey, 0.0, 0.0)
+            let spawned: i32 = 0
+            while spawned < 2 {
+                let offset = if spawned == 0 { -14.0 } else { 14.0 }
+                let new_id = spawn_enemy_at(mut st, EnemyKind.Shambler, ex + offset, ey + 8.0, egx + offset, egy + 8.0, 0.45, 1.05)
+                if new_id != 0u32 {
+                    let new_index = st.enemies.len() - 1
+                    let child = st.enemies[new_index]
+                    child.reward_gold = 3
+                    child.keep_damage = 7
+                    st.enemies[new_index] = child
                 }
-                s += 1
+                spawned += 1
             }
         }
     } else {
-        st.enemies[idx] = e
+        st.enemies[enemy_index] = enemy
     }
 }
 
-fn aoe_damage(mut st: GameState, x: f64, y: f64, radius: f64, dmg: f64, src_kind: i32) {
-    let r2 = radius * radius
-    let n = st.enemies.len()
+pub fn aoe_damage(mut st: zombie_gate.GameState, x: f64, y: f64, radius: f64, damage: f64, source_kind: i32) {
+    let radius_squared = radius * radius
+    let count = st.enemies.len()
     let i = 0u64
-    while i < n {
-        let e = st.enemies[i]
-        if e.alive && dist2(x, y, e.x, e.y) <= r2 {
-            apply_damage(mut st, i, dmg, src_kind)
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && zombie_gate.squared_distance(x, y, enemy.x, enemy.y) <= radius_squared {
+            apply_damage(mut st, i, damage, source_kind)
         }
         i += 1
     }
 }
 
-fn aoe_frost(mut st: GameState, x: f64, y: f64, radius: f64, dmg: f64, slow_t: f64, slow_factor: f64) {
-    let r2 = radius * radius
-    let n = st.enemies.len()
+pub fn aoe_frost(mut st: zombie_gate.GameState, x: f64, y: f64, radius: f64, damage: f64, duration: f64, slow_factor: f64) {
+    let radius_squared = radius * radius
+    let count = st.enemies.len()
     let i = 0u64
-    while i < n {
-        let e = st.enemies[i]
-        if e.alive && dist2(x, y, e.x, e.y) <= r2 {
-            apply_damage(mut st, i, dmg, 2)
-            if i < st.enemies.len() && st.enemies[i].alive {
-                apply_slow(mut st, i, slow_t, slow_factor)
+    while i < count {
+        let enemy = st.enemies[i]
+        if enemy.is_alive() && zombie_gate.squared_distance(x, y, enemy.x, enemy.y) <= radius_squared {
+            apply_damage(mut st, i, damage, 2)
+            if i < st.enemies.len() && st.enemies[i].is_alive() {
+                apply_slow(mut st, i, duration, slow_factor)
             }
         }
         i += 1
     }
 }
 
-fn turn_towards(cur: f64, want: f64, max_step: f64) -> f64 {
+pub fn turn_towards(current: f64, desired: f64, max_step: f64) -> f64 {
     let pi = 3.141592653589793
-    let d = want - cur
-    while d > pi { d -= 6.283185307179586 }
-    while d < -pi { d += 6.283185307179586 }
-    if d > max_step { d = max_step } else if d < -max_step { d = -max_step }
-    cur + d
+    let difference = desired - current
+    while difference > pi { difference -= 6.283185307179586 }
+    while difference < -pi { difference += 6.283185307179586 }
+    if difference > max_step { difference = max_step } else if difference < -max_step { difference = -max_step }
+    current + difference
 }
 
 // ── Wave composition ───────────────────────────────────────────────────────────────────────────
 
-fn push_enemy_kinds(mut st: GameState, kind: u8, count: i32) {
+pub fn append_enemies(mut st: zombie_gate.GameState, kind: EnemyKind, count: i32) {
     let i: i32 = 0
     while i < count {
-        st.queue.push(kind)
+        st.spawn_queue.push(kind)
         i += 1
     }
 }
 
-fn build_wave(mut st: GameState, wave: i32) {
-    st.queue.clear()
-    st.queue_gap.clear()
-    st.queue_idx = 0
-    st.spawn_timer = 0.0
+pub fn build_wave(mut st: zombie_gate.GameState, wave: i32) {
+    st.spawn_queue.clear()
+    st.spawn_delays.clear()
+    st.spawn_index = 0
+    st.spawn_timer = zombie_gate.Timer.finished()
     st.boss_spawned = false
     match wave {
-        1 => { push_enemy_kinds(mut st, 0u8, 10) },
-        2 => { push_enemy_kinds(mut st, 0u8, 11); push_enemy_kinds(mut st, 1u8, 6) },
-        3 => { push_enemy_kinds(mut st, 0u8, 11); push_enemy_kinds(mut st, 1u8, 6); push_enemy_kinds(mut st, 2u8, 2); push_enemy_kinds(mut st, 5u8, 3) },
-        4 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 7); push_enemy_kinds(mut st, 5u8, 4); push_enemy_kinds(mut st, 6u8, 3); push_enemy_kinds(mut st, 3u8, 4) },
-        5 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 8); push_enemy_kinds(mut st, 5u8, 5); push_enemy_kinds(mut st, 2u8, 3); push_enemy_kinds(mut st, 3u8, 4); push_enemy_kinds(mut st, 6u8, 4); push_enemy_kinds(mut st, 7u8, 1) },
-        6 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 10); push_enemy_kinds(mut st, 5u8, 6); push_enemy_kinds(mut st, 2u8, 4); push_enemy_kinds(mut st, 3u8, 5); push_enemy_kinds(mut st, 6u8, 5); push_enemy_kinds(mut st, 7u8, 2) },
-        7 => { push_enemy_kinds(mut st, 0u8, 10); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 5); push_enemy_kinds(mut st, 6u8, 6); push_enemy_kinds(mut st, 7u8, 3) },
-        8 => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 12); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 5); push_enemy_kinds(mut st, 3u8, 7); push_enemy_kinds(mut st, 6u8, 7); push_enemy_kinds(mut st, 7u8, 4) },
-        9 => { push_enemy_kinds(mut st, 0u8, 12); push_enemy_kinds(mut st, 1u8, 16); push_enemy_kinds(mut st, 5u8, 10); push_enemy_kinds(mut st, 2u8, 7); push_enemy_kinds(mut st, 3u8, 8); push_enemy_kinds(mut st, 6u8, 8); push_enemy_kinds(mut st, 7u8, 5) },
-        _ => { push_enemy_kinds(mut st, 0u8, 14); push_enemy_kinds(mut st, 1u8, 14); push_enemy_kinds(mut st, 5u8, 8); push_enemy_kinds(mut st, 2u8, 6); push_enemy_kinds(mut st, 3u8, 7); push_enemy_kinds(mut st, 6u8, 6); push_enemy_kinds(mut st, 7u8, 4); push_enemy_kinds(mut st, 4u8, 1) },
+        1 => { append_enemies(mut st, EnemyKind.Shambler, 10) },
+        2 => { append_enemies(mut st, EnemyKind.Shambler, 11); append_enemies(mut st, EnemyKind.Runner, 6) },
+        3 => { append_enemies(mut st, EnemyKind.Shambler, 11); append_enemies(mut st, EnemyKind.Runner, 6); append_enemies(mut st, EnemyKind.Brute, 2); append_enemies(mut st, EnemyKind.Sprinter, 3) },
+        4 => { append_enemies(mut st, EnemyKind.Shambler, 12); append_enemies(mut st, EnemyKind.Runner, 7); append_enemies(mut st, EnemyKind.Sprinter, 4); append_enemies(mut st, EnemyKind.Turned, 3); append_enemies(mut st, EnemyKind.Bloater, 4) },
+        5 => { append_enemies(mut st, EnemyKind.Shambler, 12); append_enemies(mut st, EnemyKind.Runner, 8); append_enemies(mut st, EnemyKind.Sprinter, 5); append_enemies(mut st, EnemyKind.Brute, 3); append_enemies(mut st, EnemyKind.Bloater, 4); append_enemies(mut st, EnemyKind.Turned, 4); append_enemies(mut st, EnemyKind.FallenGuard, 1) },
+        6 => { append_enemies(mut st, EnemyKind.Shambler, 12); append_enemies(mut st, EnemyKind.Runner, 10); append_enemies(mut st, EnemyKind.Sprinter, 6); append_enemies(mut st, EnemyKind.Brute, 4); append_enemies(mut st, EnemyKind.Bloater, 5); append_enemies(mut st, EnemyKind.Turned, 5); append_enemies(mut st, EnemyKind.FallenGuard, 2) },
+        7 => { append_enemies(mut st, EnemyKind.Shambler, 10); append_enemies(mut st, EnemyKind.Runner, 12); append_enemies(mut st, EnemyKind.Sprinter, 8); append_enemies(mut st, EnemyKind.Brute, 5); append_enemies(mut st, EnemyKind.Bloater, 5); append_enemies(mut st, EnemyKind.Turned, 6); append_enemies(mut st, EnemyKind.FallenGuard, 3) },
+        8 => { append_enemies(mut st, EnemyKind.Shambler, 14); append_enemies(mut st, EnemyKind.Runner, 12); append_enemies(mut st, EnemyKind.Sprinter, 8); append_enemies(mut st, EnemyKind.Brute, 5); append_enemies(mut st, EnemyKind.Bloater, 7); append_enemies(mut st, EnemyKind.Turned, 7); append_enemies(mut st, EnemyKind.FallenGuard, 4) },
+        9 => { append_enemies(mut st, EnemyKind.Shambler, 12); append_enemies(mut st, EnemyKind.Runner, 16); append_enemies(mut st, EnemyKind.Sprinter, 10); append_enemies(mut st, EnemyKind.Brute, 7); append_enemies(mut st, EnemyKind.Bloater, 8); append_enemies(mut st, EnemyKind.Turned, 8); append_enemies(mut st, EnemyKind.FallenGuard, 5) },
+        _ => { append_enemies(mut st, EnemyKind.Shambler, 14); append_enemies(mut st, EnemyKind.Runner, 14); append_enemies(mut st, EnemyKind.Sprinter, 8); append_enemies(mut st, EnemyKind.Brute, 6); append_enemies(mut st, EnemyKind.Bloater, 7); append_enemies(mut st, EnemyKind.Turned, 6); append_enemies(mut st, EnemyKind.FallenGuard, 4); append_enemies(mut st, EnemyKind.Gatebreaker, 1) },
     }
     // Deterministic shuffle (Fisher–Yates) so waves mix, with the boss held back until ~22%.
-    let n = st.queue.len()
-    let i = n
+    let count = st.spawn_queue.len()
+    let i = count
     while i > 1 {
         i -= 1
         let j = st.rng.below(i + 1)
-        let a = st.queue[i]
-        let b = st.queue[j]
-        st.queue[i] = b
-        st.queue[j] = a
+        let first = st.spawn_queue[i]
+        let second = st.spawn_queue[j]
+        st.spawn_queue[i] = second
+        st.spawn_queue[j] = first
     }
     if wave >= 10 {
         // Find boss and move it to index n/4.
-        let bi: u64 = 0
+        let boss_index: u64 = 0
         let found = false
         let k = 0u64
-        while k < st.queue.len() {
-            if st.queue[k] == 4u8 {
-                bi = k
+        while k < st.spawn_queue.len() {
+            if st.spawn_queue[k] == EnemyKind.Gatebreaker {
+                boss_index = k
                 found = true
                 break
             }
             k += 1
         }
         if found {
-            let target = st.queue.len() / 5
-            let boss = st.queue[bi]
-            // Rotate right from target..bi
-            let p = bi
+            let target = st.spawn_queue.len() / 5
+            let boss = st.spawn_queue[boss_index]
+            // Rotate right from target..boss_index
+            let p = boss_index
             while p > target {
-                st.queue[p] = st.queue[p - 1]
+                st.spawn_queue[p] = st.spawn_queue[p - 1]
                 p -= 1
             }
-            st.queue[target] = boss
+            st.spawn_queue[target] = boss
         }
     }
-    let base_gap = match wave {
+    let base_delay = match wave {
         1 => 0.78,
         2 => 0.62,
         3 => 0.58,
@@ -289,23 +713,22 @@ fn build_wave(mut st: GameState, wave: i32) {
         _ => 0.40,
     }
     let g = 0u64
-    while g < st.queue.len() {
+    while g < st.spawn_queue.len() {
         let jitter = st.rng.unit() * 0.12
-        st.queue_gap.push(base_gap + jitter)
+        st.spawn_delays.push(base_delay + jitter)
         g += 1
     }
 }
 
-fn try_start_wave(mut st: GameState) -> i32 {
-    if st.phase != 0 || st.wave >= WAVES {
+pub fn try_start_wave(mut st: zombie_gate.GameState) -> i32 {
+    if st.phase != zombie_gate.GamePhase.Preparing || st.wave >= zombie_gate.WAVE_COUNT {
         return -1
     }
     st.wave += 1
-    st.phase = 1
+    st.phase = zombie_gate.GamePhase.WaveInProgress
     build_wave(mut st, st.wave)
-    refill_civilians(mut st)
-    st.spawn_timer = 0.35
-    emit(mut st, EV_WAVE_START, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
+    zombie_gate.civilians.refill_civilians(mut st)
+    st.spawn_timer = zombie_gate.Timer.starting(0.35)
+    zombie_gate.emit(mut st, zombie_gate.EventKind.WaveStarted, st.wave, 0, 0, 0.0, 0.0, 0.0, 0.0)
     0
 }
-

@@ -1920,7 +1920,7 @@ export function createZombieModel(kind, seed, mats, variant = 0, trait = 1) {
   };
 
   function update(phase, t, opts = {}) {
-    // Walk phase comes from distance travelled (Blood e.t), so cadence follows real speed and slows under frost.
+    // Walk phase comes from distance travelled (Blood distanceWalked), so cadence follows real speed and slows under frost.
     const c = phase;
     walkU.uWalkPhase.value = c;
     const sw = Math.sin(c);
@@ -2029,7 +2029,7 @@ function updateCivilianModel(m, c, time) {
   let lunge = 0;
   if (c.state === 2) {
     // infected: shiver and stoop while the fever takes hold
-    const k = c.infectMax > 0 ? Math.min(1, Math.max(0, 1 - c.infectT / c.infectMax)) : 1;
+    const k = c.countdownDuration > 0 ? Math.min(1, Math.max(0, 1 - c.countdownRemaining / c.countdownDuration)) : 1;
     W.uWalkPhase.value = m.phase;
     m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, k * 0.85);
     m.visual.position.y = -m.legLenWorld * 0.06;
@@ -2037,7 +2037,7 @@ function updateCivilianModel(m, c, time) {
   } else if (c.state === 5) {
     if (m.moving) {
       // charging toward the threatened part of the wall / chasing an intruder
-      const ph = c.t * 0.27 + m.seedPhase * 0.3;
+      const ph = c.distanceWalked * 0.27 + m.seedPhase * 0.3;
       m.phase = ph;
       W.uWalkPhase.value = ph;
       m.mat.color.copy(m.baseColor);
@@ -2058,7 +2058,7 @@ function updateCivilianModel(m, c, time) {
     }
   } else if (c.state === 1) {
     // panic run: arms thrown up, longer flailing stride
-    const ph = c.t * 0.27 + m.seedPhase * 0.3;
+    const ph = c.distanceWalked * 0.27 + m.seedPhase * 0.3;
     m.phase = ph;
     W.uWalkPhase.value = ph;
     W.uWalkAmp.value = 1.28;
@@ -2079,7 +2079,7 @@ function updateCivilianModel(m, c, time) {
     m.visual.rotation.set(0.05 + Math.sin(time * 12 + m.seedPhase) * 0.012, Math.sin(time * 3 + m.seedPhase) * 0.1, Math.sin(time * 16 + m.seedPhase) * 0.022);
   } else if (c.state === 4) {
     // cautiously walking back to the fire
-    const ph = c.t * 0.27 + m.seedPhase * 0.3;
+    const ph = c.distanceWalked * 0.27 + m.seedPhase * 0.3;
     m.phase = ph;
     W.uWalkPhase.value = ph;
     m.mat.color.copy(m.baseColor);
@@ -2087,6 +2087,13 @@ function updateCivilianModel(m, c, time) {
     const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
     m.visual.position.y = -drop;
     m.visual.rotation.set(0.045 + s2 * 0.02, 0, sw * 0.03);
+  } else if (c.state === 6) {
+    // dead body waiting to rise: lying still, drained of colour
+    W.uWalkPhase.value = 0.0;
+    m.phase = 0.0;
+    m.mat.color.copy(m.baseColor).lerp(CIV_SICK_COLOR, 0.75);
+    m.visual.position.y = 0.34;
+    m.visual.rotation.set(-1.45, 0.25, 0.12);
   } else if (c.pose === 2) {
     // asleep by the fire: lying on his back, breathing slowly
     W.uWalkPhase.value = 0.0;
@@ -3110,7 +3117,7 @@ export class World3D {
     for (const e of state.enemies) {
       used.add(e.id);
       const variant = e.variant || 0;
-      const trait = e.trait ?? 1;
+      const trait = e.gait ?? 1;
       const poolKey = e.kind + ':' + variant + ':' + trait;
       let rec = this.activeZombies.get(e.id);
       if (!rec || rec.key !== poolKey) {
@@ -3143,7 +3150,7 @@ export class World3D {
         m.update(aphase, time, { attack: rec.atk });
       } else {
         const freq = ZOMBIE_FREQ[e.kind] || 0.28;
-        const phase = e.t * freq + (e.id % 97) * 1.91;
+        const phase = e.distanceWalked * freq + (e.id % 97) * 1.91;
         m.update(phase, time, { attack: rec.atk });
       }
       if (e.kind === 4) {

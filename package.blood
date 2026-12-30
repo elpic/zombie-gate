@@ -2,7 +2,7 @@
 /// Pure Blood, compiled to WebAssembly for the browser (and natively for tests).
 Package {
     name: "zombie-gate"
-    entry: "zombie_gate.main"
+    entry: "zombie_gate.api.main"
     ffi: Ffi { symbols: [
         "protocol_version",
         "new_game",

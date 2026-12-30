@@ -1,101 +1,102 @@
 /// Driving port: the game use-case API the browser adapter calls through the C ABI
 /// (WebAssembly / native). Each function takes an opaque `game` handle.
-namespace zombie_gate;
+namespace zombie_gate.api;
 
-
-// ── Driving port (exported use cases) ────────────────────────────────────────────────────────
-
-@export("protocol_version")
 pub fn protocol_version() -> u32 {
     1u32
 }
 
+@export("protocol_version")
+pub fn version_export() -> u32 {
+    protocol_version()
+}
+
 @export("new_game")
 pub fn new_game(seed: u32) -> u64 {
-    let result = std.hot.try_box_new<GameState>(new_state(seed.to_u64()))
+    let result = std.hot.try_box_new<zombie_gate.GameState>(zombie_gate.state.new_state(seed.to_u64()))
     match result {
-        .Ok(h) => h,
+        .Ok(handle) => handle,
         .Err(_) => 0u64,
     }
 }
 
 @export("dispose_game")
 pub fn dispose_game(game: u64) -> i32 {
-    if std.hot.try_box_drop<GameState>(game) { 0 } else { -1 }
+    if std.hot.try_box_drop<zombie_gate.GameState>(game) { 0 } else { -1 }
 }
 
 @export("restart_game")
 pub fn restart_game(game: u64, seed: u32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        reset_state(mut st, seed.to_u64())
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.state.reset_state(mut st, seed.to_u64())
         0
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("build_tower")
 pub fn build_tower(game: u64, pad: i32, kind: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        try_build_tower(mut st, pad, kind)
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.towers.try_build_tower(mut st, pad, kind)
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("upgrade_tower")
 pub fn upgrade_tower(game: u64, pad: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        try_upgrade_tower(mut st, pad)
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.towers.try_upgrade_tower(mut st, pad)
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("sell_tower")
 pub fn sell_tower(game: u64, pad: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        try_sell_tower(mut st, pad)
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.towers.try_sell_tower(mut st, pad)
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("start_wave")
 pub fn start_wave(game: u64) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        try_start_wave(mut st)
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.enemies.try_start_wave(mut st)
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("advance_simulation")
-pub fn advance_simulation(game: u64, dt_ms: i32) -> i32 {
-    let r = std.hot.try_with_box_mut<GameState, i32>(game, |mut st: GameState| -> i32 {
-        step_state(mut st, dt_ms)
+pub fn advance_simulation(game: u64, delta_ms: i32) -> i32 {
+    let result = std.hot.try_with_box_mut<zombie_gate.GameState, i32>(game, |mut st: zombie_gate.GameState| -> i32 {
+        zombie_gate.simulation.step_state(mut st, delta_ms)
     })
-    match r {
-        .Some(v) => v,
+    match result {
+        .Some(value) => value,
         .None => -1,
     }
 }
 
 @export("capture_snapshot")
 pub fn capture_snapshot(game: u64, mut out: [u8]) -> i32 {
-    let st: GameState = std.hot.box_take<GameState>(game)
-    defer std.hot.box_put<GameState>(game, move st)
-    encode_snapshot(mut st, mut out)
+    let st: zombie_gate.GameState = std.hot.box_take<zombie_gate.GameState>(game)
+    defer std.hot.box_put<zombie_gate.GameState>(game, move st)
+    zombie_gate.snapshot.encode_snapshot(mut st, mut out)
 }
 
 pub fn main() -> u8 {

@@ -134,16 +134,16 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/core.blood            Blood: layout constants, event ids, shared structs, math/encoding helpers
-src/state.blood           Blood: GameState reset and construction
-src/enemies.blood         Blood: zombie kinds/stats, spawning, damage, wave composition
-src/walls.blood           Blood: destructible wall-segment helpers and damage tables
-src/towers.blood          Blood: tower stats/targeting/shots/projectiles, build/upgrade/sell
-src/civilians.blood       Blood: camp villagers, castle guards, weapons, panic, huddling, miedoso
-src/simulation.blood      Blood: main tick and fixed-step accumulator
-src/snapshot.blood        Blood: little-endian binary snapshot encoder
-src/api.blood             Blood: driving port (exported use-case C ABI: new_game, build_tower, …) and native entry
-src/*_tests.blood         Blood: native tests grouped by domain (enemies, towers, snapshot, civilians)
+src/core.blood            namespace zombie_gate: kernel constants, Health/Timer/Life, GamePhase, EventKind/Event, GameState, math/encoding helpers
+src/state.blood           namespace zombie_gate.state: GameState reset and construction
+src/enemies.blood         namespace zombie_gate.enemies: EnemyKind blueprints, Gait, Enemy.spawn/tick/apply_hit, damage, waves
+src/walls.blood           namespace zombie_gate.walls: WallKind, WallSegment.build/take_damage/damage_stage, contact radius
+src/towers.blood          namespace zombie_gate.towers: TowerKind/Tower/Projectile + stats, tick, targeting, shots, build/upgrade/sell
+src/civilians.blood       namespace zombie_gate.civilians: Weapon/Activity/Condition/Infection, Civilian.for_slot/tick + guard/flee/fight helpers
+src/simulation.blood      namespace zombie_gate.simulation: short orchestrating tick and fixed-step accumulator
+src/snapshot.blood        namespace zombie_gate.snapshot: little-endian binary snapshot encoder
+src/api.blood             namespace zombie_gate.api: driving port (protocol_version, new_game, build_tower, …) and native main
+src/*_tests.blood         native tests grouped by domain in zombie_gate.tests_* namespaces
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
 web/world3d.js            Three.js world: procedural castle/terrain/props, towers, GLB zombie characters

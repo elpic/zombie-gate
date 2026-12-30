@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
 import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=3';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=4';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -109,7 +109,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=11').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=12').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -152,10 +152,10 @@ function readSnapshot() {
     enemies.push({
       id: u[o], kind: u[o + 1], flags: u[o + 2],
       x: u[o + 3] / 32 - 1024, y: u[o + 4] / 32 - 1024,
-      hp: u[o + 5] / 16, maxHp: u[o + 6] / 16,
-      angle: (u[o + 7] / 65536) * Math.PI * 2, t: u[o + 8] / 32,
-      slowMs: u[o + 9], flashMs: u[o + 10], reward: u[o + 11], gateDmg: u[o + 12],
-      trait: u[o + 13], variant: u[o + 14],
+      health: u[o + 5] / 16, maxHealth: u[o + 6] / 16,
+      angle: (u[o + 7] / 65536) * Math.PI * 2, distanceWalked: u[o + 8] / 32,
+      slowRemainingMs: u[o + 9], flashRemainingMs: u[o + 10], rewardGold: u[o + 11], keepDamage: u[o + 12],
+      gait: u[o + 13], variant: u[o + 14],
     });
     o += 16;
   }
@@ -176,15 +176,15 @@ function readSnapshot() {
       id: u[o], variant: packed & 7, state: (packed >> 3) & 7, role: (packed >> 6) & 3, pose: (packed >> 8) & 3, weapon: (packed >> 10) & 3, miedoso: (packed >> 12) & 1,
       x: u[o + 2] / 32 - 1024, y: u[o + 3] / 32 - 1024,
       angle: (u[o + 4] / 65536) * Math.PI * 2,
-      t: u[o + 5] / 32,
-      infectT: u[o + 6] / 1000, infectMax: u[o + 7] / 1000,
+      distanceWalked: u[o + 5] / 32,
+      countdownRemaining: u[o + 6] / 1000, countdownDuration: u[o + 7] / 1000,
     });
     o += 10;
   }
   const walls = [];
   for (let i = 0; i < header.wallCount; i++) {
     const packed = u[o];
-    walls.push({ kind: packed & 3, state: (packed >> 2) & 7, hp: u[o + 1] / 1000 });
+    walls.push({ kind: packed & 3, state: (packed >> 2) & 7, healthFraction: u[o + 1] / 1000 });
     o += 3;
   }
   return { header, towers, events, enemies, projectiles, civilians, walls };
@@ -593,7 +593,7 @@ function drawOverlay(time) {
   // enemy health bars
   const hs = [6.2, 6.0, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
   for (const e of state.enemies) {
-    if (e.hp >= e.maxHp - 0.01 && e.kind !== 4) continue;
+    if (e.health >= e.maxHealth - 0.01 && e.kind !== 4) continue;
     const hWorld = (hs[e.kind] || 6) * 1.02 + 1.13;
     const p = world.project(e.x, e.y, hWorld);
     if (!p.visible) continue;
@@ -601,7 +601,7 @@ function drawOverlay(time) {
     const bw = boss ? 46 : e.kind === 2 ? 34 : e.kind === 3 ? 32 : e.kind === 7 ? 32 : 24;
     const bh = boss ? 4 : 3;
     const bx = p.x - bw / 2, by = p.y;
-    const ratio = Math.max(0, Math.min(1, e.hp / e.maxHp));
+    const ratio = Math.max(0, Math.min(1, e.health / e.maxHealth));
     ctx.save();
     ctx.fillStyle = 'rgba(4,5,8,0.78)';
     rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.fill();
@@ -623,16 +623,17 @@ function drawOverlay(time) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const c of state.civilians || []) {
-    if (c.state === 2) {
+    if (c.state === 2 || c.state === 6) {
       const p = world.project(c.x, c.y, 6.75);
       if (!p.visible) continue;
       const bw = 24, bh = 3;
       const bx = p.x - bw / 2, by = p.y;
-      const ratio = Math.max(0, Math.min(1, 1 - c.infectT / Math.max(0.01, c.infectMax)));
+      const ratio = Math.max(0, Math.min(1, 1 - c.countdownRemaining / Math.max(0.01, c.countdownDuration)));
       ctx.fillStyle = 'rgba(4,5,8,0.78)';
       rr(ctx, bx - 1.5, by - 1.5, bw + 3, bh + 3, 2.5); ctx.fill();
       const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-      grad.addColorStop(0, '#6d8f3a'); grad.addColorStop(0.6, '#c9b24a'); grad.addColorStop(1, '#e04a2a');
+      if (c.state === 6) { grad.addColorStop(0, '#51624a'); grad.addColorStop(1, '#9fc48a'); }
+      else { grad.addColorStop(0, '#6d8f3a'); grad.addColorStop(0.6, '#c9b24a'); grad.addColorStop(1, '#e04a2a'); }
       ctx.fillStyle = grad;
       rr(ctx, bx, by, Math.max(1, bw * ratio), bh, 1.5); ctx.fill();
     } else if (c.state === 1) {
@@ -643,7 +644,7 @@ function drawOverlay(time) {
       ctx.strokeText('!', p.x, p.y);
       ctx.fillStyle = '#ffd27a';
       ctx.fillText('!', p.x, p.y);
-    } else if (c.pose === 2) {
+    } else if (c.pose === 2 && c.state !== 6) {
       const p = world.project(c.x, c.y, 2.3);
       if (!p.visible) continue;
       const bob = Math.sin(time * 1.4 + c.id) * 2;
@@ -714,8 +715,8 @@ function updateDOM() {
   const civEl = $('civText');
   if (civEl) {
     const civs = state.civilians || [];
-    const villagers = civs.filter((c) => c.role !== 3).length;
-    const guards = civs.filter((c) => c.role === 3).length;
+    const villagers = civs.filter((c) => c.role !== 3 && c.state !== 6).length;
+    const guards = civs.filter((c) => c.role === 3 && c.state !== 6).length;
     const parts = [];
     if (villagers > 0) parts.push(`${villagers} villager${villagers === 1 ? '' : 's'}`);
     if (guards > 0) parts.push(`${guards} guard${guards === 1 ? '' : 's'}`);
@@ -743,7 +744,7 @@ function updateDOM() {
   }
   const boss = state.enemies.find((e) => e.kind === 4);
   $('bossBar').classList.toggle('hidden', !boss);
-  if (boss) $('bossFill').style.width = (Math.max(0, Math.min(1, boss.hp / boss.maxHp)) * 100).toFixed(1) + '%';
+  if (boss) $('bossFill').style.width = (Math.max(0, Math.min(1, boss.health / boss.maxHealth)) * 100).toFixed(1) + '%';
 
   document.querySelectorAll('.shop-card').forEach((el) => {
     const kind = Number(el.dataset.kind);

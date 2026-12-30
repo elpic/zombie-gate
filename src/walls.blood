@@ -1,51 +1,92 @@
 /// Destructible perimeter: timber gates and stone-block wall stretches.
-namespace zombie_gate;
+namespace zombie_gate.walls;
 
 // ── Wall constants ───────────────────────────────────────────────────────────────────────────
 
-const WALL_SEG_N: u64 = 16u64
-const SEG_ARC: f64 = 0.39269908169872414 // 2*pi / 16
-const KEEP_R: f64 = 74.0
-const GATE_SEG_HP: f64 = 180.0
-const WALL_SEG_HP: f64 = 280.0
-const WALL_ATK_CD: f64 = 1.15
-const KEEP_ATK_CD: f64 = 2.6
+pub const SEGMENT_COUNT: u64 = 16u64
+pub const SEGMENT_ANGLE: f64 = 0.39269908169872414 // 2*pi / 16
+pub const KEEP_RADIUS: f64 = 74.0
+pub const GATE_HEALTH: f64 = 180.0
+pub const STONE_HEALTH: f64 = 280.0
+pub const ATTACK_INTERVAL: f64 = 1.15
+pub const KEEP_ATTACK_INTERVAL: f64 =2.6
 
-// ── Wall segment data ────────────────────────────────────────────────────────────────────────
+// ── Wall segment ────────────────────────────────────────────────────────────────────────────
 
-@derive(Copy)
-struct WallSeg {
-    hp: f64,
-    max_hp: f64,
-    kind: i32,
-    alive: bool,
+@derive(Copy, Eq)
+pub enum WallKind {
+    TimberGate,
+    StoneWall,
 }
 
-/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
-fn wall_contact_radius(ang: f64) -> f64 {
-    let c = std.f64.cos(ang * 4.0)
-    let ca = if c < 0.0 { -c } else { c }
-    let t = (ca - GATE_COS_MIN) / (1.0 - GATE_COS_MIN)
-    let g = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
-    WALL_FACE + (GATE_FACE - WALL_FACE) * g
-}
-
-fn wall_seg_state(sg: WallSeg) -> i32 {
-    if sg.hp <= 0.0 { return 3 }
-    let f = sg.hp / sg.max_hp
-    if f <= 0.34 { 2 } else if f <= 0.67 { 1 } else { 0 }
-}
-
-fn enemy_wall_dmg(kind: i32) -> f64 {
-    match kind {
-        0 => 5.5,
-        1 => 4.0,
-        2 => 18.0,
-        3 => 9.0,
-        4 => 30.0,
-        5 => 4.0,
-        6 => 5.0,
-        _ => 12.0,
+pub fn WallKind.code(this: WallKind) -> i32 {
+    match this {
+        .TimberGate => 0,
+        .StoneWall => 1,
     }
 }
 
+pub fn WallKind.maximum_health(this: WallKind) -> f64 {
+    match this {
+        .TimberGate => GATE_HEALTH,
+        .StoneWall => STONE_HEALTH,
+    }
+}
+
+/// One of the sixteen perimeter stretches (even indices are timber gates, odd are stone walls).
+@derive(Copy)
+pub struct WallSegment {
+    pub kind: WallKind,
+    pub health: zombie_gate.Health,
+    pub life: zombie_gate.Life,
+}
+
+/// Even wall indices are timber gates; odd indices are stone-block walls.
+pub fn WallSegment.build(segment_index: u64) -> WallSegment {
+    let kind = if segment_index % 2u64 == 0u64 { WallKind.TimberGate } else { WallKind.StoneWall }
+    WallSegment {
+        kind: kind,
+        health: zombie_gate.Health.full(kind.maximum_health()),
+        life: zombie_gate.Life.Alive,
+    }
+}
+
+pub fn WallSegment.is_standing(this: WallSegment) -> bool {
+    this.life == zombie_gate.Life.Alive && !this.health.is_depleted()
+}
+
+/// Applies damage to the segment; returns true if this hit just breached it.
+pub fn WallSegment.take_damage(mut this: WallSegment, amount: f64) -> bool {
+    if !this.is_standing() {
+        return false
+    }
+    this.health.damage(amount)
+    if this.health.is_depleted() {
+        this.life = zombie_gate.Life.Dead
+        return true
+    }
+    false
+}
+
+/// Visual damage stage: 0 intact, 1 cracked, 2 heavily damaged, 3 breached.
+pub fn WallSegment.damage_stage(this: WallSegment) -> i32 {
+    if !this.is_standing() { return 3 }
+    let fraction = this.health.fraction()
+    if fraction <= 0.34 { 2 } else if fraction <= 0.67 { 1 } else { 0 }
+}
+
+/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
+pub fn wall_contact_radius(angle: f64) -> f64 {
+    let cosine = std.f64.cos(angle * 4.0)
+    let absolute = if cosine < 0.0 { -cosine } else { cosine }
+    let blend = (absolute - zombie_gate.GATE_COSINE_MINIMUM) / (1.0 - zombie_gate.GATE_COSINE_MINIMUM)
+    let gate_weight = if blend < 0.0 { 0.0 } else if blend > 1.0 { 1.0 } else { blend }
+    zombie_gate.WALL_FACE + (zombie_gate.GATE_FACE - zombie_gate.WALL_FACE) * gate_weight
+}
+
+/// The wall segment index a zombie aims at when marching toward a goal point on the wall.
+pub fn wall_segment_index(goal_x: f64, goal_y: f64) -> i32 {
+    let angle = std.f64.atan2(goal_y - zombie_gate.CASTLE_Y, goal_x - zombie_gate.CASTLE_X)
+    let normalized = if angle < 0.0 { angle + 6.283185307179586 } else { angle }
+    (std.f64.round(normalized / SEGMENT_ANGLE).to_u64() % SEGMENT_COUNT).to_i32()
+}
