@@ -19,7 +19,7 @@ let speed = 1;
 let simAcc = 0;
 let realTime = 0, lastTs = 0;
 let endTimer = -1, endResult = 0;
-let buildKind = -1, selectedPad = -1, hoverPad = -1;
+let buildKind = -1, selectedPad = -1, hoverPad = -1, selectedPersonId = -1;
 let mouse = { x: -999, y: -999, sx: 0, sy: 0, inside: false };
 let tipKind = null;
 let dmgPulse = 0;
@@ -47,6 +47,34 @@ const EV = {
   WALL_BREAK: 21, WALL_HIT: 22, VILLAGER_CULLED: 23, VILLAGER_RESISTED: 24,
 };
 const TOWER_HEX = ['#e7b65a', '#f07a3a', '#7ad8f2', '#aab6ff'];
+
+// Mirrors packages/civilians/src/types/{civilian_role,weapon,experience,activity}.blood.
+const PERSON_ROLES = [
+  { title: 'Villager', tag: 'Camper' },
+  { title: 'Lookout', tag: 'Camp watch' },
+  { title: 'Sleeper', tag: 'Camp sleeper' },
+  { title: 'Castle Guard', tag: 'Courtyard guard' },
+];
+const PERSON_WEAPONS = [
+  { name: 'Unarmed', damage: 0, reach: 0, cooldown: 1.0 },
+  { name: 'Club', damage: 12, reach: 25, cooldown: 1.0 },
+  { name: 'Staff', damage: 16, reach: 30, cooldown: 1.2 },
+  { name: 'Spear', damage: 22, reach: 34, cooldown: 1.35 },
+];
+function personLevel(xp) {
+  return Math.max(1, Math.min(8, 1 + Math.floor(xp / 60)));
+}
+function personConditionText(c) {
+  if (c.state === 2) return `Infected · ${Math.max(0, c.countdownRemaining).toFixed(1)}s`;
+  if (c.state === 6) return `Dead body · rises in ${Math.max(0, c.countdownRemaining).toFixed(1)}s`;
+  if (c.state === 1) return 'Panicked';
+  if (c.state === 3) return 'Huddled';
+  if (c.state === 4) return 'Returning';
+  if (c.state === 5) return 'Fighting';
+  if (c.pose === 2) return 'Sleeping';
+  if (c.role === 1) return 'On watch';
+  return 'At ease';
+}
 
 // ── Icons & shop ──────────────────────────────────────────────────────────────────────────────
 function towerIcon(kind) {
@@ -114,7 +142,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=26').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=27').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;
@@ -218,6 +246,7 @@ function readSnapshot() {
       angle: (u[o + 4] / 65536) * Math.PI * 2,
       distanceWalked: u[o + 5] / 32,
       countdownRemaining: u[o + 6] / 1000, countdownDuration: u[o + 7] / 1000,
+      xp: u[o + 8],
     });
     o += 10;
   }
@@ -499,7 +528,7 @@ function resetGame() {
     world.clearFx();
     world.regenMountains(seed);
   }
-  buildKind = -1; selectedPad = -1; hoverPad = -1;
+  buildKind = -1; selectedPad = -1; hoverPad = -1; selectedPersonId = -1;
   paused = false; speed = 1; ended = false; endTimer = -1; endResult = 0; helpOpen = false;
   updateSpeedButton(); updatePauseButton();
   $('endScreen').classList.add('hidden');
@@ -520,7 +549,7 @@ function startGame() {
     resumedSave = false;
     clearEffects();
     if (world) world.clearFx();
-    buildKind = -1; selectedPad = -1; hoverPad = -1;
+    buildKind = -1; selectedPad = -1; hoverPad = -1; selectedPersonId = -1;
     paused = false; speed = 1; ended = false; endTimer = -1; endResult = 0; helpOpen = false;
     updateSpeedButton(); updatePauseButton();
     $('endScreen').classList.add('hidden');
@@ -550,6 +579,24 @@ function endGameScreen() {
 }
 
 // ── Input ─────────────────────────────────────────────────────────────────────────────────────
+function findPersonAt(clientX, clientY) {
+  if (!state || !world) return null;
+  let best = null, bestDist = Infinity;
+  for (const c of state.civilians || []) {
+    const prone = c.state === 6 || c.pose === 2;
+    const foot = world.project(c.x, c.y, 0.2);
+    const head = world.project(c.x, c.y, prone ? 2.6 : 6.6);
+    if (!foot.visible || !head.visible) continue;
+    const top = Math.min(foot.y, head.y) - 8;
+    const bottom = Math.max(foot.y, head.y) + 8;
+    const cx = (foot.x + head.x) / 2;
+    const halfWidth = prone ? 28 : 18;
+    if (clientX < cx - halfWidth || clientX > cx + halfWidth || clientY < top || clientY > bottom) continue;
+    const dist = Math.abs(clientX - cx) + Math.abs(clientY - (top + bottom) / 2) * 0.35;
+    if (dist < bestDist) { bestDist = dist; best = c; }
+  }
+  return best;
+}
 function onMouseMove(e) {
   mouse.sx = e.clientX; mouse.sy = e.clientY; mouse.inside = true;
   const w = toWorld(e.clientX, e.clientY);
@@ -560,11 +607,22 @@ function onMouseMove(e) {
 function onClick(e) {
   if (!started || helpOpen) return;
   audio.init();
+  if (buildKind < 0) {
+    const person = findPersonAt(e.clientX, e.clientY);
+    if (person) {
+      selectedPersonId = person.id;
+      selectedPad = -1;
+      panelKey = '';
+      audio.play('click');
+      return;
+    }
+  }
   const w = toWorld(e.clientX, e.clientY);
   const pad = findPad(w.x, w.y);
-  if (pad < 0) { selectedPad = -1; buildKind = -1; return; }
+  if (pad < 0) { selectedPad = -1; selectedPersonId = -1; buildKind = -1; return; }
   const tw = state ? state.towers[pad] : null;
   if (!tw) return;
+  selectedPersonId = -1;
   if (buildKind >= 0 && tw.kind < 0) {
     cmdPlace(pad, buildKind);
     selectedPad = pad;
@@ -587,6 +645,7 @@ function onKey(e) {
     if (helpOpen) { toggleHelp(false); return; }
     if (buildKind >= 0) { buildKind = -1; return; }
     selectedPad = -1;
+    selectedPersonId = -1;
     return;
   }
   if (!started) return;
@@ -660,6 +719,26 @@ function drawOverlay(time) {
   }
   if (!started || !world) return;
 
+  // selected person ground ring
+  if (selectedPersonId >= 0) {
+    const sel = (state.civilians || []).find((c) => c.id === selectedPersonId);
+    if (sel) {
+      const p = world.project(sel.x, sel.y, 0.2);
+      if (p.visible) {
+        ctx.save();
+        const pulse = 1 + Math.sin(time * 4.2) * 0.06;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 22 * pulse, 9 * pulse, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,217,138,0.14)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,217,138,0.92)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
   // enemy health bars
   const hs = [6.2, 6.0, 7.2, 6.6, 8.3, 6.0, 5.9, 7.1];
   for (const e of state.enemies) {
@@ -714,24 +793,6 @@ function drawOverlay(time) {
       ctx.strokeText('!', p.x, p.y);
       ctx.fillStyle = '#ffd27a';
       ctx.fillText('!', p.x, p.y);
-    } else if (c.level > 1 && c.state !== 6 && c.state !== 2) {
-      const p = world.project(c.x, c.y, 7.7);
-      if (p.visible) {
-        ctx.font = '700 10px "Avenir Next", system-ui, sans-serif';
-        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-        ctx.strokeText('Lv' + c.level, p.x, p.y);
-        ctx.fillStyle = '#ffd77a';
-        ctx.fillText('Lv' + c.level, p.x, p.y);
-      }
-      if (c.pose === 2) {
-        const p2 = world.project(c.x, c.y, 2.3);
-        if (p2.visible) {
-          ctx.font = '600 11px "Avenir Next", system-ui, sans-serif';
-          ctx.globalAlpha = 0.75; ctx.fillStyle = '#b9cdf0';
-          ctx.fillText('z z', p2.x + 6, p2.y - 4 + Math.sin(time * 1.4 + c.id) * 2);
-          ctx.globalAlpha = 1;
-        }
-      }
     } else if (c.pose === 2 && c.state !== 6) {
       const p = world.project(c.x, c.y, 2.3);
       if (!p.visible) continue;
@@ -842,19 +903,31 @@ function updateDOM() {
   });
 
   const panel = $('towerPanel');
-  const pad = selectedPad;
-  const tw = pad >= 0 ? state.towers[pad] : null;
   let key = '';
-  if (pad >= 0 && tw) {
-    if (tw.kind >= 0) key = `t|${pad}|${tw.kind}|${tw.level}|${h.gold}|${h.phase}`;
-    else key = `b|${pad}|${h.gold}|${h.phase}`;
+  let renderPanel = null;
+  if (selectedPersonId >= 0) {
+    const person = (state.civilians || []).find((c) => c.id === selectedPersonId);
+    if (!person) selectedPersonId = -1;
+    else {
+      key = `p|${person.id}|${person.state}|${person.role}|${person.weapon}|${person.miedoso}|${person.willCullInfected}|${person.xp || 0}|${Math.ceil(person.countdownRemaining * 10)}`;
+      renderPanel = () => renderPersonPanel(person);
+    }
+  }
+  if (!key) {
+    const pad = selectedPad;
+    const tw = pad >= 0 ? state.towers[pad] : null;
+    if (pad >= 0 && tw) {
+      if (tw.kind >= 0) key = `t|${pad}|${tw.kind}|${tw.level}|${h.gold}|${h.phase}`;
+      else key = `b|${pad}|${h.gold}|${h.phase}`;
+      renderPanel = () => renderTowerPanel(pad, tw, h);
+    }
   }
   if (key !== panelKey) {
     panelKey = key;
     if (!key) panel.classList.add('hidden');
     else {
       panel.classList.remove('hidden');
-      renderTowerPanel(pad, tw, h);
+      renderPanel();
     }
   }
   updateTip();
@@ -885,6 +958,42 @@ function updateTip() {
   if (top + th > window.innerHeight - 8) top = mouse.sy - th - 14;
   tip.style.left = left + 'px';
   tip.style.top = top + 'px';
+}
+
+function renderPersonPanel(c) {
+  const panel = $('towerPanel');
+  const role = PERSON_ROLES[c.role] || PERSON_ROLES[0];
+  const weapon = PERSON_WEAPONS[c.weapon] || PERSON_WEAPONS[0];
+  const xp = c.xp || 0;
+  const level = personLevel(xp);
+  const multiplier = 1 + 0.12 * (level - 1);
+  const biteResist = Math.min(0.4, 0.05 * (level - 1));
+  const damage = weapon.damage * multiplier;
+  const xpLabel = level >= 8 ? `${xp} XP · MAX` : `${xp} / ${level * 60} XP`;
+  const condition = personConditionText(c);
+  const traits = [];
+  traits.push(c.miedoso
+    ? '<b>Miedoso</b> — too scared to fight; flees when threatened.'
+    : '<b>Brave</b> — stands their ground when the dead close in.');
+  if (c.willCullInfected) traits.push('Willing to cull neighbours who might be infected.');
+  if (c.role === 3) traits.push('Defends the curtain wall and hunts intruders inside the courtyard.');
+  else if (c.role === 1) traits.push('Spots the dead from afar and raises the alarm.');
+  else if (c.role === 2) traits.push('Sleeps by the fire — the dead seek them first.');
+  else traits.push('Camps by the fire and runs when the dead approach.');
+  panel.innerHTML = `
+    <button class="side-close" id="personClose">✕</button>
+    <div class="side-title">${role.title}</div>
+    <div class="side-tag">${role.tag} · Person #${c.id}</div>
+    <div class="stat-grid" style="margin-top:10px">
+      <div class="stat"><label>Level</label><b>Lv ${level}</b></div>
+      <div class="stat"><label>Experience</label><b>${xpLabel}</b></div>
+      <div class="stat"><label>Weapon</label><b>${weapon.name}</b></div>
+      <div class="stat"><label>Damage</label><b>${weapon.damage > 0 ? damage.toFixed(1) : '—'}</b></div>
+      <div class="stat"><label>Bite Resistance</label><b>${Math.round(biteResist * 100)}%</b></div>
+      <div class="stat" style="grid-column:1 / -1"><label>Condition</label><b>${condition}</b></div>
+    </div>
+    <p class="side-desc">${traits.join(' ')}</p>`;
+  $('personClose').onclick = () => { selectedPersonId = -1; };
 }
 
 function renderTowerPanel(pad, tw, h) {

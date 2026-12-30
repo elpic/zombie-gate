@@ -115,6 +115,11 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
   they turn on it, swing with a visible lunge (the club is a real 3D stick in hand), knock it
   back and **stun it for 0.6 s** — enough to kill a Shambler in a few blows and save the camp.
   They still get bitten if the dead swarm them.
+- **Experience & inspection.** Kill zombies with a weapon or survive a cleared wave and a person
+  gains XP (level every 60 XP, cap 8); each level raises damage and gives a chance to resist a
+  bite, never immunity. No badge floats above people — **click a villager or guard** to select
+  them and open their stats panel (role, level, XP, weapon, damage, bite resistance, condition,
+  temperament) with a ring at their feet.
 - **Miedoso (fearfulness).** Every person — camp villager or castle guard — rolls whether they
   are *miedoso* when they spawn (~38%). A miedoso armed villager **will not use their weapon**:
   they bolt with the rest of the panicking camp, huddle, and only come back after the calm.

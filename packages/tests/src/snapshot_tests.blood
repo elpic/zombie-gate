@@ -30,3 +30,16 @@ test "snapshot carries villagers, traits and variants" {
     assert n > 0
     assert std.bytes.load_u32_le(out, 76u64) == 16u32
 }
+
+test "snapshot carries civilian experience points for the selection panel" {
+    let st = zombie_gate.game.new_state(35u64)
+    let first = st.civilians[0]
+    first.experience.points = 137u32
+    st.civilians[0] = first
+    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
+    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
+    let n = zombie_gate.snapshot.encode_snapshot(mut st, mut out)
+    assert n > 0
+    // Header (21 words) + towers (12*6 words) + first civilian's 9th word.
+    assert std.bytes.load_u32_le(out, 84u64 + 288u64 + 36u64) == 137u32
+}
