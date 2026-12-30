@@ -1,0 +1,51 @@
+/// Destructible perimeter: timber gates and stone-block wall stretches.
+namespace zombie_gate;
+
+// ── Wall constants ───────────────────────────────────────────────────────────────────────────
+
+const WALL_SEG_N: u64 = 16u64
+const SEG_ARC: f64 = 0.39269908169872414 // 2*pi / 16
+const KEEP_R: f64 = 74.0
+const GATE_SEG_HP: f64 = 180.0
+const WALL_SEG_HP: f64 = 280.0
+const WALL_ATK_CD: f64 = 1.15
+const KEEP_ATK_CD: f64 = 2.6
+
+// ── Wall segment data ────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+struct WallSeg {
+    hp: f64,
+    max_hp: f64,
+    kind: i32,
+    alive: bool,
+}
+
+/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
+fn wall_contact_radius(ang: f64) -> f64 {
+    let c = std.f64.cos(ang * 4.0)
+    let ca = if c < 0.0 { -c } else { c }
+    let t = (ca - GATE_COS_MIN) / (1.0 - GATE_COS_MIN)
+    let g = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    WALL_FACE + (GATE_FACE - WALL_FACE) * g
+}
+
+fn wall_seg_state(sg: WallSeg) -> i32 {
+    if sg.hp <= 0.0 { return 3 }
+    let f = sg.hp / sg.max_hp
+    if f <= 0.34 { 2 } else if f <= 0.67 { 1 } else { 0 }
+}
+
+fn enemy_wall_dmg(kind: i32) -> f64 {
+    match kind {
+        0 => 5.5,
+        1 => 4.0,
+        2 => 18.0,
+        3 => 9.0,
+        4 => 30.0,
+        5 => 4.0,
+        6 => 5.0,
+        _ => 12.0,
+    }
+}
+

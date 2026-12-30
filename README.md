@@ -134,7 +134,16 @@ singles stand chatting, a **lookout** stands apart on one side scanning the dark
 ## Architecture
 
 ```
-src/zombie_gate.blood     Blood simulation: 8 radial lanes, waves, targeting, projectiles, statuses, events
+src/core.blood            Blood: layout constants, event ids, shared structs, math/encoding helpers
+src/state.blood           Blood: GameState reset and construction
+src/enemies.blood         Blood: zombie kinds/stats, spawning, damage, wave composition
+src/walls.blood           Blood: destructible wall-segment helpers and damage tables
+src/towers.blood          Blood: tower stats/targeting/shots/projectiles, build/upgrade/sell
+src/civilians.blood       Blood: camp villagers, castle guards, weapons, panic, huddling, miedoso
+src/simulation.blood      Blood: main tick and fixed-step accumulator
+src/snapshot.blood        Blood: little-endian binary snapshot encoder
+src/api.blood             Blood: exported zg_* C ABI and native entry
+src/*_tests.blood         Blood: native tests grouped by domain (enemies, towers, snapshot, civilians)
 web/zombie_gate.wasm      compiled freestanding wasm32 cdylib (no host imports)
 web/config.js             shared layout/rules constants mirrored from Blood (castle, lanes, pads, towers, lights)
 web/world3d.js            Three.js world: procedural castle/terrain/props, towers, GLB zombie characters

@@ -1,0 +1,236 @@
+/// Zombie Gate — tower defence simulation core.
+/// Runs natively for tests and compiles to a freestanding `wasm32-unknown-unknown` cdylib for the
+/// browser renderer. Exports the `zg_*` C ABI and a little-endian binary snapshot (see web/).
+namespace zombie_gate;
+
+// ── Layout constants (kept in sync with web/config.js) ────────────────────────────────────────
+
+const PAD_N: u64 = 12u64
+const MAX_EVENTS: u64 = 700u64
+const MAX_ENEMIES: u64 = 160u64
+const MAX_PROJECTILES: u64 = 200u64
+const CASTLE_X: f64 = 640.0
+const CASTLE_Y: f64 = 350.0
+const GATE_X: f64 = 640.0
+const GATE_Y: f64 = 350.0
+const GATE_MAX_HP: i32 = 1000
+const START_GOLD: i32 = 260
+const WAVES: i32 = 10
+
+// 8 outer ring pads between the approach roads + 4 inner courtyard pads.
+const PAD_X: [f64; 12] = [917.0, 727.0, 532.0, 327.0, 363.0, 539.0, 760.0, 953.0, 548.0, 732.0, 548.0, 732.0]
+const PAD_Y: [f64; 12] = [451.0, 590.0, 581.0, 496.0, 249.0, 73.0, 92.0, 204.0, 284.0, 284.0, 416.0, 416.0]
+
+// Free-roaming zombies: spawn around the perimeter and steer to the castle wall.
+// Contact radii (sim px): the curtain wall face, and the gatehouses that protrude at each of the 8 gate directions.
+const WALL_FACE: f64 = 178.5
+const GATE_FACE: f64 = 188.0
+const GATE_COS_MIN: f64 = 0.914
+const REF_DIST: f64 = 450.0
+const SPAWN_HW: f64 = 665.0
+const SPAWN_HH: f64 = 400.0
+const SEP_R: f64 = 14.0
+const SEP_R2: f64 = 196.0
+// Steering clearance around raised pad platforms (towers) and walled mausoleum crypts.
+const PAD_KEEP: f64 = 26.0
+const PAD_AVOID: f64 = 40.0
+const PAD_AVOID2: f64 = 1600.0
+const CRYPT_N: u64 = 4u64
+const CRYPT_X: [f64; 4] = [1021.0, 929.0, 177.0, 262.0]
+const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
+const CRYPT_KEEP: f64 = 44.0
+const CRYPT_AVOID: f64 = 62.0
+const CRYPT_AVOID2: f64 = 3844.0
+
+// Event kinds
+const EV_SHOT: i32 = 1
+const EV_HIT: i32 = 2
+const EV_DIE: i32 = 3
+const EV_EXPLOSION: i32 = 4
+const EV_GATE_HIT: i32 = 5
+const EV_WAVE_START: i32 = 6
+const EV_WAVE_CLEAR: i32 = 7
+const EV_BUILD: i32 = 8
+const EV_UPGRADE: i32 = 9
+const EV_SELL: i32 = 10
+const EV_LIGHTNING: i32 = 11
+const EV_SPLIT: i32 = 12
+const EV_VICTORY: i32 = 13
+const EV_DEFEAT: i32 = 14
+const EV_FROST_BURST: i32 = 15
+const EV_BOSS_ENTER: i32 = 16
+const EV_INFECT: i32 = 17
+const EV_TURN: i32 = 18
+const EV_PANIC: i32 = 19
+const EV_SWING: i32 = 20
+const EV_WALL_BREAK: i32 = 21
+const EV_WALL_HIT: i32 = 22
+
+// ── Shared data ──────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+struct Enemy {
+    alive: bool,
+    kind: i32,
+    id: u32,
+    hp: f64,
+    max_hp: f64,
+    speed: f64,
+    t: f64,
+    x: f64,
+    y: f64,
+    gx: f64,
+    gy: f64,
+    wgx: f64,
+    wgy: f64,
+    hunting: bool,
+    inside: bool,
+    through: bool,
+    attacking: bool,
+    seg: i32,
+    atk_cd: f64,
+    feed_t: f64,
+    stun_t: f64,
+    angle: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    flash_t: f64,
+    reward: i32,
+    gate_dmg: i32,
+    split_ok: bool,
+    trait: i32,
+    variant: i32,
+}
+
+@derive(Copy)
+struct Tower {
+    kind: i32,
+    level: i32,
+    cd: f64,
+    angle: f64,
+    recoil: f64,
+    invested: i32,
+}
+
+@derive(Copy)
+struct Projectile {
+    alive: bool,
+    id: u32,
+    kind: i32,
+    src_pad: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    sx: f64,
+    sy: f64,
+    tx: f64,
+    ty: f64,
+    target_id: u32,
+    speed: f64,
+    dmg: f64,
+    aoe: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    t: f64,
+    dur: f64,
+    arc: f64,
+}
+
+@derive(Copy)
+struct Event {
+    kind: i32,
+    a: i32,
+    b: i32,
+    c: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+}
+
+@derive(Copy)
+struct EnemyDef {
+    hp: f64,
+    speed: f64,
+    reward: i32,
+    gate_dmg: i32,
+    armor: f64,
+}
+
+@derive(Copy)
+struct TowerStats {
+    dmg: f64,
+    range: f64,
+    cd: f64,
+    aoe: f64,
+    slow_t: f64,
+    slow_factor: f64,
+    chains: i32,
+    proj_kind: i32,
+    proj_speed: f64,
+}
+
+struct GameState {
+    rng: std.rand.Rng,
+    seed: u64,
+    time_ms: u32,
+    acc_us: u64,
+    phase: i32,
+    wave: i32,
+    gold: i32,
+    gate_hp: i32,
+    gate_max: i32,
+    kills: u32,
+    score: u32,
+    seq: u32,
+    towers: Vec<Tower>,
+    enemies: Vec<Enemy>,
+    civilians: Vec<Civilian>,
+    wall_segs: Vec<WallSeg>,
+    projectiles: Vec<Projectile>,
+    events: Vec<Event>,
+    queue: Vec<u8>,
+    queue_gap: Vec<f64>,
+    queue_idx: u64,
+    spawn_timer: f64,
+    next_id: u32,
+    next_civ_id: u32,
+    next_proj_id: u32,
+    boss_spawned: bool,
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────────────────────
+
+fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn dist2(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+fn enc_pos(v: f64) -> u32 {
+    let x = (v + 1024.0) * 32.0
+    if x < 0.0 { 0u32 } else if x > 4000000000.0 { 4000000000u32 } else { x.to_u32() }
+}
+
+fn enc_scale(v: f64, scale: f64) -> u32 {
+    let x = v * scale
+    if x < 0.0 { 0u32 } else if x > 4000000000.0 { 4000000000u32 } else { x.to_u32() }
+}
+
+fn enc_angle(a: f64) -> u32 {
+    let two_pi = 6.283185307179586
+    let turns = a / two_pi
+    let f = turns - std.f64.floor(turns)
+    let v = f * 65536.0
+    if v < 0.0 { 0u32 } else if v >= 65535.0 { 65535u32 } else { v.to_u32() }
+}
+
+fn emit(mut st: GameState, kind: i32, a: i32, b: i32, c: i32, x: f64, y: f64, z: f64, w: f64) {
+    if st.events.len() < MAX_EVENTS {
+        st.events.push(Event { kind: kind, a: a, b: b, c: c, x: x, y: y, z: z, w: w })
+    }
+}

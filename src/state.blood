@@ -1,0 +1,80 @@
+/// GameState lifecycle: reset and initial construction.
+namespace zombie_gate;
+
+
+// ── State lifecycle ────────────────────────────────────────────────────────────────────────────
+
+fn reset_state(mut st: GameState, seed: u64) {
+    st.rng = std.rand.seeded(seed)
+    st.seed = seed
+    st.time_ms = 0
+    st.acc_us = 0
+    st.phase = 0
+    st.wave = 0
+    st.gold = START_GOLD
+    st.gate_hp = GATE_MAX_HP
+    st.gate_max = GATE_MAX_HP
+    st.kills = 0
+    st.score = 0
+    st.seq = 0
+    st.towers.clear()
+    let i = 0u64
+    while i < PAD_N {
+        st.towers.push(Tower { kind: -1, level: 0, cd: 0.0, angle: 0.0, recoil: 0.0, invested: 0 })
+        i += 1
+    }
+    st.enemies.clear()
+    st.civilians.clear()
+    st.projectiles.clear()
+    st.events.clear()
+    st.queue.clear()
+    st.queue_gap.clear()
+    st.queue_idx = 0
+    st.spawn_timer = 0.0
+    st.next_id = 1
+    st.next_civ_id = 1
+    st.next_proj_id = 1
+    st.boss_spawned = false
+    st.wall_segs.clear()
+    let ws = 0u64
+    while ws < WALL_SEG_N {
+        let wk = if ws % 2u64 == 0u64 { 0 } else { 1 }
+        let whp = if wk == 0 { GATE_SEG_HP } else { WALL_SEG_HP }
+        st.wall_segs.push(WallSeg { hp: whp, max_hp: whp, kind: wk, alive: true })
+        ws += 1
+    }
+    refill_civilians(mut st)
+}
+
+fn new_state(seed: u64) -> GameState {
+    let st = GameState {
+        rng: std.rand.seeded(seed),
+        seed: seed,
+        time_ms: 0,
+        acc_us: 0,
+        phase: 0,
+        wave: 0,
+        gold: START_GOLD,
+        gate_hp: GATE_MAX_HP,
+        gate_max: GATE_MAX_HP,
+        kills: 0,
+        score: 0,
+        seq: 0,
+        towers: Vec.new(),
+        enemies: Vec.new(),
+        civilians: Vec.new(),
+        wall_segs: Vec.new(),
+        projectiles: Vec.new(),
+        events: Vec.new(),
+        queue: Vec.new(),
+        queue_gap: Vec.new(),
+        queue_idx: 0,
+        spawn_timer: 0.0,
+        next_id: 1,
+        next_civ_id: 1,
+        next_proj_id: 1,
+        boss_spawned: false,
+    }
+    reset_state(mut st, seed)
+    st
+}

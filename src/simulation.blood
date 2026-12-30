@@ -1,0 +1,462 @@
+/// Main simulation tick and fixed-step accumulator.
+namespace zombie_gate;
+
+
+fn tick(mut st: GameState, dt: f64) {
+    if st.phase == 2 || st.phase == 3 {
+        return
+    }
+    // Spawn queue
+    if st.phase == 1 {
+        let qn = st.queue.len()
+        if st.queue_idx < qn {
+            st.spawn_timer -= dt
+            if st.spawn_timer <= 0.0 {
+                let kind = st.queue[st.queue_idx].to_i32()
+                let nid = spawn_wave_enemy(mut st, kind)
+                if nid != 0u32 && kind == 4 {
+                    st.boss_spawned = true
+                    emit(mut st, EV_BOSS_ENTER, 4, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                }
+                st.queue_idx += 1
+                if st.queue_idx < st.queue_gap.len() {
+                    st.spawn_timer = st.queue_gap[st.queue_idx]
+                } else {
+                    st.spawn_timer = 999.0
+                }
+            }
+        }
+    }
+
+    // Towers
+    let padn = st.towers.len()
+    let ti = 0u64
+    while ti < padn && st.phase != 3 {
+        let t = st.towers[ti]
+        if t.kind >= 0 {
+            if t.recoil > 0.0 {
+                t.recoil -= dt
+                if t.recoil < 0.0 { t.recoil = 0.0 }
+            }
+            let px = PAD_X[ti]
+            let py = PAD_Y[ti]
+            let stats = tower_stats(t.kind, t.level)
+            let idx = find_target(st, px, py, stats.range)
+            if idx >= 0 {
+                let e = st.enemies[idx.to_u64()]
+                let want = std.f64.atan2(e.y - py, e.x - px)
+                t.angle = turn_towards(t.angle, want, dt * 8.0)
+                if t.cd <= 0.0 {
+                    t.cd = stats.cd
+                    t.recoil = 0.26
+                    spawn_shot(mut st, ti, t, stats, e)
+                }
+            }
+            if t.cd > 0.0 {
+                t.cd -= dt
+                if t.cd < 0.0 { t.cd = 0.0 }
+            }
+        }
+        st.towers[ti] = t
+        ti += 1
+    }
+
+    // Enemies
+    let i = 0u64
+    while i < st.enemies.len() && st.phase != 3 {
+        let e = st.enemies[i]
+        if e.alive {
+            if e.flash_t > 0.0 {
+                e.flash_t -= dt
+                if e.flash_t < 0.0 { e.flash_t = 0.0 }
+            }
+            if e.slow_t > 0.0 {
+                e.slow_t -= dt
+                if e.slow_t <= 0.0 {
+                    e.slow_t = 0.0
+                    e.slow_factor = 1.0
+                }
+            }
+            if e.attacking {
+                if e.inside {
+                    // clawing at the keep
+                    e.atk_cd -= dt
+                    if e.atk_cd <= 0.0 {
+                        e.atk_cd = KEEP_ATK_CD
+                        let dmg = e.gate_dmg
+                        let kind = e.kind
+                        st.gate_hp -= dmg
+                        emit(mut st, EV_GATE_HIT, kind, dmg, 0, GATE_X, GATE_Y, e.x, e.y)
+                        if st.gate_hp <= 0 {
+                            st.gate_hp = 0
+                            st.phase = 3
+                            emit(mut st, EV_DEFEAT, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                        }
+                    }
+                } else {
+                    let seg_u = if e.seg >= 0 { e.seg.to_u64() } else { 0u64 }
+                    if seg_u < WALL_SEG_N && st.wall_segs[seg_u].alive {
+                        // tearing at a wooden gate or a stone wall stretch
+                        e.atk_cd -= dt
+                        if e.atk_cd <= 0.0 {
+                            e.atk_cd = WALL_ATK_CD
+                            let segm = st.wall_segs[seg_u]
+                            let wdmg = enemy_wall_dmg(e.kind)
+                            segm.hp -= wdmg
+                            let sa = seg_u.to_f64() * SEG_ARC
+                            let swx = CASTLE_X + std.f64.cos(sa) * wall_contact_radius(sa)
+                            let swy = CASTLE_Y + std.f64.sin(sa) * wall_contact_radius(sa)
+                            if segm.hp <= 0.0 {
+                                segm.hp = 0.0
+                                segm.alive = false
+                                st.wall_segs[seg_u] = segm
+                                emit(mut st, EV_WALL_BREAK, e.seg, segm.kind, 0, swx, swy, 0.0, 0.0)
+                                e.attacking = false
+                                e.inside = true
+                                e.through = true
+                            } else {
+                                st.wall_segs[seg_u] = segm
+                                // chips fly exactly where this zombie is clawing, not at the segment centre
+                                let eang2 = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+                                let ew = wall_contact_radius(eang2)
+                                let hx = CASTLE_X + std.f64.cos(eang2) * ew
+                                let hy = CASTLE_Y + std.f64.sin(eang2) * ew
+                                emit(mut st, EV_WALL_HIT, e.seg, (wdmg * 10.0).to_i32(), segm.kind, hx, hy, 0.0, 0.0)
+                            }
+                        }
+                    } else {
+                        e.attacking = false
+                        e.inside = true
+                        e.through = true
+                    }
+                }
+                st.enemies[i] = e
+            } else if e.feed_t > 0.0 || e.stun_t > 0.0 {
+                // feeding on a victim or knocked back by a club: stationary for a moment
+                if e.feed_t > 0.0 {
+                    e.feed_t -= dt
+                    if e.feed_t < 0.0 { e.feed_t = 0.0 }
+                }
+                if e.stun_t > 0.0 {
+                    e.stun_t -= dt
+                    if e.stun_t < 0.0 { e.stun_t = 0.0 }
+                }
+                st.enemies[i] = e
+            } else {
+            // prey: while someone sleeps, every zombie shuffles toward them; once they are bitten/gone,
+            // chase any awake villager nearby, otherwise press on to the castle wall
+            let sleeper_x = 0.0
+            let sleeper_y = 0.0
+            let sleeper_found = false
+            let ci = 0u64
+            while ci < st.civilians.len() {
+                let c = st.civilians[ci]
+                if c.alive && c.role == 2 && c.state == 0 {
+                    sleeper_found = true
+                    sleeper_x = c.x
+                    sleeper_y = c.y
+                }
+                ci += 1
+            }
+            let hunting = false
+            if e.inside {
+                if e.through {
+                    // head for the middle of the breach, then step inside toward the keep
+                    let sg_i = if e.seg >= 0 { e.seg } else { 0 }
+                    let ga2 = sg_i.to_f64() * SEG_ARC
+                    let gr2 = wall_contact_radius(ga2) - 6.0
+                    e.gx = CASTLE_X + std.f64.cos(ga2) * gr2
+                    e.gy = CASTLE_Y + std.f64.sin(ga2) * gr2
+                    if dist2(e.x, e.y, e.gx, e.gy) < 225.0 { e.through = false }
+                } else {
+                    let ia = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+                    e.gx = CASTLE_X + std.f64.cos(ia) * KEEP_R
+                    e.gy = CASTLE_Y + std.f64.sin(ia) * KEEP_R
+                }
+                hunting = false
+            } else if sleeper_found {
+                e.gx = sleeper_x
+                e.gy = sleeper_y
+                hunting = true
+            } else {
+                let best_d2 = CIV_AGGRO_R2
+                let bx = 0.0
+                let by = 0.0
+                let ci2 = 0u64
+                while ci2 < st.civilians.len() {
+                    let c = st.civilians[ci2]
+                    if c.alive && c.state != 2 && c.role != 3 {
+                        let d2 = dist2(e.x, e.y, c.x, c.y)
+                        if d2 < best_d2 {
+                            best_d2 = d2
+                            bx = c.x
+                            by = c.y
+                        }
+                    }
+                    ci2 += 1
+                }
+                if best_d2 < CIV_AGGRO_R2 {
+                    e.gx = bx
+                    e.gy = by
+                    hunting = true
+                } else {
+                    e.gx = e.wgx
+                    e.gy = e.wgy
+                    hunting = false
+                }
+            }
+            e.hunting = hunting
+            let sp = e.speed * (if e.slow_t > 0.0 { e.slow_factor } else { 1.0 }) * (if hunting { CIV_HUNT_MULT } else { 1.0 })
+            let dx = e.gx - e.x
+            let dy = e.gy - e.y
+            let d = std.f64.hypot(dx, dy)
+            let ux = if d > 0.001 { dx / d } else { 0.0 }
+            let uy = if d > 0.001 { dy / d } else { 0.0 }
+            // soft separation from neighbours so the horde spreads out like a crowd
+            let sx_sum = 0.0
+            let sy_sum = 0.0
+            let n_all = st.enemies.len()
+            let j = 0u64
+            while j < n_all {
+                if j != i {
+                    let o = st.enemies[j]
+                    if o.alive {
+                        let ddx = e.x - o.x
+                        let ddy = e.y - o.y
+                        let d2 = ddx * ddx + ddy * ddy
+                        if d2 > 0.01 && d2 < SEP_R2 {
+                            let dd = std.f64.sqrt(d2)
+                            let w = (SEP_R - dd) / SEP_R
+                            sx_sum += (ddx / dd) * w
+                            sy_sum += (ddy / dd) * w
+                        }
+                    }
+                }
+                j += 1
+            }
+            let vx0 = ux + sx_sum * 0.85
+            let vy0 = uy + sy_sum * 0.85
+            let vl = std.f64.hypot(vx0, vy0)
+            let vx = if vl > 0.0001 { vx0 / vl } else { ux }
+            let vy = if vl > 0.0001 { vy0 / vl } else { uy }
+            // slide around raised tower pads instead of walking through them
+            let pk = 0u64
+            while pk < PAD_N {
+                let pdx = e.x - PAD_X[pk]
+                let pdy = e.y - PAD_Y[pk]
+                let pd2 = pdx * pdx + pdy * pdy
+                if pd2 > 0.01 && pd2 < PAD_AVOID2 {
+                    let pd = std.f64.sqrt(pd2)
+                    let rx = pdx / pd
+                    let ry = pdy / pd
+                    let into = vx * rx + vy * ry
+                    if into < 0.0 {
+                        let tx0 = -ry
+                        let ty0 = rx
+                        let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                        let tx = tx0 * side
+                        let ty = ty0 * side
+                        let w = clamp_f64((PAD_AVOID - pd) / (PAD_AVOID - PAD_KEEP), 0.0, 1.0)
+                        let k = 0.4 + 0.6 * w
+                        let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                        let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                        let nl = std.f64.hypot(nvx, nvy)
+                        if nl > 0.0001 {
+                            vx = nvx / nl
+                            vy = nvy / nl
+                        }
+                    }
+                    if pd < PAD_KEEP {
+                        let push = (PAD_KEEP - pd) * 0.5
+                        e.x += rx * push
+                        e.y += ry * push
+                    }
+                }
+                pk += 1
+            }
+            // slide around the walled mausoleum crypts
+            let ck = 0u64
+            while ck < CRYPT_N {
+                let pdx = e.x - CRYPT_X[ck]
+                let pdy = e.y - CRYPT_Y[ck]
+                let pd2 = pdx * pdx + pdy * pdy
+                if pd2 > 0.01 && pd2 < CRYPT_AVOID2 {
+                    let pd = std.f64.sqrt(pd2)
+                    let rx = pdx / pd
+                    let ry = pdy / pd
+                    let into = vx * rx + vy * ry
+                    if into < 0.0 {
+                        let tx0 = -ry
+                        let ty0 = rx
+                        let side = if tx0 * ux + ty0 * uy >= 0.0 { 1.0 } else { -1.0 }
+                        let tx = tx0 * side
+                        let ty = ty0 * side
+                        let w = clamp_f64((CRYPT_AVOID - pd) / (CRYPT_AVOID - CRYPT_KEEP), 0.0, 1.0)
+                        let k = 0.4 + 0.6 * w
+                        let nvx = vx * (1.0 - k) + (tx + rx * 0.2) * k
+                        let nvy = vy * (1.0 - k) + (ty + ry * 0.2) * k
+                        let nl = std.f64.hypot(nvx, nvy)
+                        if nl > 0.0001 {
+                            vx = nvx / nl
+                            vy = nvy / nl
+                        }
+                    }
+                    if pd < CRYPT_KEEP {
+                        let push = (CRYPT_KEEP - pd) * 0.5
+                        e.x += rx * push
+                        e.y += ry * push
+                    }
+                }
+                ck += 1
+            }
+            e.x += vx * sp * dt
+            e.y += vy * sp * dt
+            e.t += sp * dt
+            e.angle = std.f64.atan2(vy, vx)
+            let gd2 = dist2(e.x, e.y, e.gx, e.gy)
+            let cd2 = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
+            let eang = std.f64.atan2(e.y - CASTLE_Y, e.x - CASTLE_X)
+            let er = wall_contact_radius(eang)
+            if e.inside {
+                if cd2 <= KEEP_R * KEEP_R {
+                    e.attacking = true
+                    e.atk_cd = 0.45
+                }
+                st.enemies[i] = e
+            } else if !hunting && (gd2 <= 100.0 || cd2 <= er * er) {
+                // at the wall: stay here and tear at this segment, unless it is already broken
+                let seg_u = if e.seg >= 0 { e.seg.to_u64() } else { 0u64 }
+                if seg_u < WALL_SEG_N && st.wall_segs[seg_u].alive {
+                    // snap onto the wall face so nobody overshoots into the masonry
+                    if cd2 < er * er && cd2 > 0.0001 {
+                        let cr = std.f64.sqrt(cd2)
+                        e.x = CASTLE_X + (e.x - CASTLE_X) / cr * er
+                        e.y = CASTLE_Y + (e.y - CASTLE_Y) / cr * er
+                    }
+                    e.attacking = true
+                    e.atk_cd = 0.5
+                    st.enemies[i] = e
+                } else {
+                    e.inside = true
+                    e.attacking = false
+                    e.through = true
+                    st.enemies[i] = e
+                }
+            } else {
+                st.enemies[i] = e
+            }
+            }
+        }
+        i += 1
+    }
+
+    if st.phase != 3 {
+        update_civilians(mut st, dt)
+    }
+
+    // Projectiles
+    let pi = 0u64
+    while pi < st.projectiles.len() && st.phase != 3 {
+        let p = st.projectiles[pi]
+        if p.alive {
+            if p.kind == 1 {
+                p.t += dt / p.dur
+                if p.t >= 1.0 {
+                    p.t = 1.0
+                    p.x = p.tx
+                    p.y = p.ty
+                    p.z = 0.0
+                    p.alive = false
+                    let ex = p.x
+                    let ey = p.y
+                    let aoe = p.aoe
+                    let dmg = p.dmg
+                    aoe_damage(mut st, ex, ey, aoe, dmg, 1)
+                    emit(mut st, EV_EXPLOSION, std.f64.round(aoe).to_i32(), 1, 0, ex, ey, 0.0, 0.0)
+                } else {
+                    let tt = p.t
+                    p.x = p.sx + (p.tx - p.sx) * tt
+                    p.y = p.sy + (p.ty - p.sy) * tt
+                    p.z = 4.0 * p.arc * tt * (1.0 - tt)
+                }
+            } else {
+                let tgt = find_enemy_idx(st, p.target_id)
+                if tgt >= 0 {
+                    let e = st.enemies[tgt.to_u64()]
+                    p.tx = e.x
+                    p.ty = e.y
+                }
+                let dx = p.tx - p.x
+                let dy = p.ty - p.y
+                let d = std.f64.hypot(dx, dy)
+                let stepd = p.speed * dt
+                if d <= stepd + 8.0 || d < 0.001 {
+                    p.x = p.tx
+                    p.y = p.ty
+                    p.z = 0.0
+                    p.alive = false
+                    let ex = p.x
+                    let ey = p.y
+                    if p.kind == 2 {
+                        aoe_frost(mut st, ex, ey, p.aoe, p.dmg, p.slow_t, p.slow_factor)
+                        emit(mut st, EV_FROST_BURST, std.f64.round(p.aoe).to_i32(), 0, 0, ex, ey, 0.0, 0.0)
+                    } else if tgt >= 0 {
+                        apply_damage(mut st, tgt.to_u64(), p.dmg, 0)
+                    }
+                } else {
+                    let inv = 1.0 / d
+                    p.x += dx * inv * stepd
+                    p.y += dy * inv * stepd
+                    p.z = 0.0
+                    p.t += dt
+                }
+            }
+        }
+        st.projectiles[pi] = p
+        pi += 1
+    }
+    compact_projectiles(mut st)
+
+    // Wave clear check
+    if st.phase == 1 {
+        let qn = st.queue.len()
+        if st.queue_idx >= qn {
+            let any_alive = false
+            let k = 0u64
+            while k < st.enemies.len() {
+                if st.enemies[k].alive {
+                    any_alive = true
+                    break
+                }
+                k += 1
+            }
+            if !any_alive {
+                let bonus = 35 + st.wave * 5
+                st.gold += bonus
+                emit(mut st, EV_WAVE_CLEAR, st.wave, bonus, 0, 0.0, 0.0, 0.0, 0.0)
+                if st.wave >= WAVES {
+                    st.phase = 2
+                    emit(mut st, EV_VICTORY, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                } else {
+                    st.phase = 0
+                }
+            }
+        }
+    }
+}
+
+fn step_state(mut st: GameState, dt_ms: i32) -> i32 {
+    if dt_ms <= 0 {
+        return 0
+    }
+    let clamped = if dt_ms > 100 { 100 } else { dt_ms }
+    st.acc_us += clamped.to_u64() * 1000u64
+    let iter: u64 = 0
+    while st.acc_us >= 16667u64 && iter < 6u64 {
+        st.acc_us -= 16667u64
+        st.time_ms += 17u32
+        tick(mut st, 0.016667)
+        iter += 1
+    }
+    0
+}

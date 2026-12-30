@@ -1,0 +1,263 @@
+/// Tower stats, targeting, shots, projectiles and build/sell commands.
+namespace zombie_gate;
+
+// ── Tower tables ─────────────────────────────────────────────────────────────────────────────
+
+fn tower_cost(kind: i32) -> i32 {
+    match kind {
+        0 => 70,
+        1 => 115,
+        2 => 85,
+        3 => 140,
+        _ => 0,
+    }
+}
+
+fn upgrade_cost(kind: i32, level: i32) -> i32 {
+    match kind {
+        0 => if level == 1 { 60 } else { 95 },
+        1 => if level == 1 { 95 } else { 150 },
+        2 => if level == 1 { 70 } else { 110 },
+        3 => if level == 1 { 110 } else { 170 },
+        _ => 0,
+    }
+}
+
+fn tower_stats(kind: i32, level: i32) -> TowerStats {
+    let lv: i32 = if level < 1 { 1 } else { level }
+    let extra = (lv - 1).to_f64()
+    match kind {
+        0 => {
+            let d = 15.0 * (1.0 + if lv == 2 { 0.55 } else if lv >= 3 { 0.55 + 0.55 * 1.55 } else { 0.0 })
+            let r = 155.0 * (1.0 + 0.08 * extra)
+            let cd = 0.62 * (1.0 - 0.10 * extra)
+            TowerStats { dmg: d, range: r, cd: cd, aoe: 0.0, slow_t: 0.0, slow_factor: 1.0, chains: 1, proj_kind: 0, proj_speed: 620.0 }
+        },
+        1 => {
+            let d = 42.0 * (if lv == 2 { 1.0 + 0.65 } else if lv >= 3 { 1.0 + 0.65 + 0.75 } else { 1.0 })
+            let r = 170.0 * (1.0 + 0.10 * extra)
+            let cd = 1.9 * (1.0 - 0.08 * extra)
+            let aoe = 58.0 + 6.0 * extra
+            TowerStats { dmg: d, range: r, cd: cd, aoe: aoe, slow_t: 0.0, slow_factor: 1.0, chains: 1, proj_kind: 1, proj_speed: 340.0 }
+        },
+        2 => {
+            let d = 6.0 * (if lv == 2 { 1.5 } else if lv >= 3 { 1.5 * 1.6 } else { 1.0 })
+            let r = 132.0 * (1.0 + 0.08 * extra)
+            let cd = 0.95 * (1.0 - 0.08 * extra)
+            let aoe = 42.0 + 5.0 * extra
+            let sf = 0.55 - 0.07 * if extra > 2.0 { 2.0 } else { extra }
+            TowerStats { dmg: d, range: r, cd: cd, aoe: aoe, slow_t: 2.2, slow_factor: sf, chains: 1, proj_kind: 2, proj_speed: 430.0 }
+        },
+        _ => {
+            let d = 28.0 * (if lv == 2 { 1.6 } else if lv >= 3 { 1.6 * 1.6 } else { 1.0 })
+            let r = 148.0 * (1.0 + 0.10 * extra)
+            let cd = 1.15 * (1.0 - 0.08 * extra)
+            let chains = 3 + (lv - 1)
+            TowerStats { dmg: d, range: r, cd: cd, aoe: 0.0, slow_t: 0.0, slow_factor: 1.0, chains: chains, proj_kind: 3, proj_speed: 0.0 }
+        },
+    }
+}
+
+fn find_target(st: GameState, x: f64, y: f64, range: f64) -> i32 {
+    let r2 = range * range
+    let best: i32 = -1
+    let best_dc = 1.0e18
+    let i = 0u64
+    let n = st.enemies.len()
+    while i < n {
+        let e = st.enemies[i]
+        if e.alive {
+            let d2 = dist2(x, y, e.x, e.y)
+            // intruders inside the walls are in range of every tower: the keep is the last defence
+            if d2 <= r2 || e.inside {
+                let dc = dist2(e.x, e.y, CASTLE_X, CASTLE_Y)
+                if best < 0 || dc < best_dc {
+                    best = i.to_i32()
+                    best_dc = dc
+                }
+            }
+        }
+        i += 1
+    }
+    best
+}
+
+fn push_projectile(mut st: GameState, p: Projectile) {
+    if st.projectiles.len() >= MAX_PROJECTILES {
+        return
+    }
+    st.projectiles.push(move p)
+}
+
+fn fire_tesla(mut st: GameState, pad: u64, t: Tower, stats: TowerStats, target_idx: i32) {
+    let px = PAD_X[pad]
+    let py = PAD_Y[pad]
+    let hit_ids: [u32; 8] = [0u32; 8]
+    let hit_n: u64 = 0
+    let cur = target_idx
+    let sx = px
+    let sy = py
+    let jump: i32 = 0
+    let chains = if stats.chains > 8 { 8 } else { stats.chains }
+    while jump < chains && cur >= 0 {
+        let ci = cur.to_u64()
+        if ci >= st.enemies.len() { break }
+        let e = st.enemies[ci]
+        if !e.alive { break }
+        hit_ids[hit_n] = e.id
+        hit_n += 1
+        emit(mut st, EV_LIGHTNING, pad.to_i32(), jump, e.id.to_i32(), e.x, e.y, sx, sy)
+        let dmg = stats.dmg * (if jump == 0 { 1.0 } else { 0.82 })
+        apply_damage(mut st, ci, dmg, 3)
+        let lx = e.x
+        let ly = e.y
+        jump += 1
+        if jump >= chains { break }
+        // Find nearest living enemy not yet hit within chain radius.
+        let best: i32 = -1
+        let best_d2 = 118.0 * 118.0
+        let n = st.enemies.len()
+        let i = 0u64
+        while i < n {
+            let o = st.enemies[i]
+            if o.alive {
+                let seen = false
+                let h = 0u64
+                while h < hit_n {
+                    if hit_ids[h] == o.id { seen = true }
+                    h += 1
+                }
+                if !seen {
+                    // Do not chain to enemies far outside the tower's reach.
+                    if dist2(px, py, o.x, o.y) <= (stats.range + 55.0) * (stats.range + 55.0) {
+                        let d2 = dist2(lx, ly, o.x, o.y)
+                        if d2 < best_d2 {
+                            best_d2 = d2
+                            best = i.to_i32()
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        cur = best
+        sx = lx
+        sy = ly
+    }
+    // Suppress unused tower parameter warning style: tower level is in event metadata only.
+    let _ = t.level
+}
+
+fn spawn_shot(mut st: GameState, pad: u64, t: Tower, stats: TowerStats, e: Enemy) {
+    let px = PAD_X[pad]
+    let py = PAD_Y[pad]
+    let ang = std.f64.atan2(e.y - py, e.x - px)
+    let muzzle_x = px + std.f64.cos(ang) * 26.0
+    let muzzle_y = py + std.f64.sin(ang) * 26.0
+    if stats.proj_kind == 3 {
+        emit(mut st, EV_SHOT, pad.to_i32(), 3, t.level, e.x, e.y, muzzle_x, muzzle_y)
+        let ti = find_enemy_idx(st, e.id)
+        fire_tesla(mut st, pad, t, stats, ti)
+        return
+    }
+    emit(mut st, EV_SHOT, pad.to_i32(), stats.proj_kind, t.level, e.x, e.y, muzzle_x, muzzle_y)
+    let id = st.next_proj_id
+    st.next_proj_id += 1
+    if stats.proj_kind == 1 {
+        let dist = std.f64.hypot(e.x - muzzle_x, e.y - muzzle_y)
+        let dur = clamp_f64(dist / stats.proj_speed + 0.35, 0.45, 1.5)
+        let arc = 70.0 + dist * 0.12
+        push_projectile(mut st, Projectile {
+            alive: true, id: id, kind: 1, src_pad: pad.to_i32(),
+            x: muzzle_x, y: muzzle_y, z: 0.0,
+            sx: muzzle_x, sy: muzzle_y, tx: e.x, ty: e.y,
+            target_id: e.id, speed: stats.proj_speed, dmg: stats.dmg,
+            aoe: stats.aoe, slow_t: 0.0, slow_factor: 1.0,
+            t: 0.0, dur: dur, arc: arc,
+        })
+    } else {
+        push_projectile(mut st, Projectile {
+            alive: true, id: id, kind: stats.proj_kind, src_pad: pad.to_i32(),
+            x: muzzle_x, y: muzzle_y, z: 0.0,
+            sx: muzzle_x, sy: muzzle_y, tx: e.x, ty: e.y,
+            target_id: e.id, speed: stats.proj_speed, dmg: stats.dmg,
+            aoe: stats.aoe, slow_t: stats.slow_t, slow_factor: stats.slow_factor,
+            t: 0.0, dur: 0.0, arc: 0.0,
+        })
+    }
+}
+
+// ── Projectile upkeep ────────────────────────────────────────────────────────────────────────
+
+fn compact_projectiles(mut st: GameState) {
+    if st.projectiles.len() < 120 {
+        return
+    }
+    let alive_n = 0u64
+    let n = st.projectiles.len()
+    let i = 0u64
+    while i < n {
+        if st.projectiles[i].alive { alive_n += 1 }
+        i += 1
+    }
+    if alive_n * 2 > n {
+        return
+    }
+    let np: Vec<Projectile> = Vec.new()
+    i = 0
+    while i < n {
+        let p = st.projectiles[i]
+        if p.alive { np.push(p) }
+        i += 1
+    }
+    st.projectiles = np
+}
+
+// ── Build commands ───────────────────────────────────────────────────────────────────────────
+
+// ── Commands ───────────────────────────────────────────────────────────────────────────────────
+
+fn place_tower(mut st: GameState, pad: i32, kind: i32) -> i32 {
+    if st.phase == 2 || st.phase == 3 { return -6 }
+    if pad < 0 || kind < 0 || pad.to_u64() >= PAD_N || kind > 3 { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind >= 0 { return -3 }
+    let cost = tower_cost(kind)
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    st.towers[u] = Tower { kind: kind, level: 1, cd: 0.2, angle: -1.5707963, recoil: 0.0, invested: cost }
+    emit(mut st, EV_BUILD, pad, kind, 1, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+
+fn upgrade_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == 3 { return -6 }
+    if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind < 0 { return -2 }
+    if t.level >= 3 { return -5 }
+    let cost = upgrade_cost(t.kind, t.level)
+    if st.gold < cost { return -4 }
+    st.gold -= cost
+    t.level += 1
+    t.invested += cost
+    st.towers[u] = t
+    emit(mut st, EV_UPGRADE, pad, t.level, t.kind, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+
+fn sell_tower(mut st: GameState, pad: i32) -> i32 {
+    if st.phase == 3 { return -6 }
+    if pad < 0 || pad.to_u64() >= PAD_N { return -1 }
+    let u = pad.to_u64()
+    let t = st.towers[u]
+    if t.kind < 0 { return -2 }
+    let refund = (t.invested * 7) / 10
+    st.gold += refund
+    st.towers[u] = Tower { kind: -1, level: 0, cd: 0.0, angle: 0.0, recoil: 0.0, invested: 0 }
+    emit(mut st, EV_SELL, pad, refund, t.kind, PAD_X[u], PAD_Y[u], 0.0, 0.0)
+    0
+}
+

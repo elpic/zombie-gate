@@ -1,0 +1,102 @@
+/// Exported C ABI (WebAssembly / native) and native test entry.
+namespace zombie_gate;
+
+
+// ── Exported C ABI (WebAssembly / native) ──────────────────────────────────────────────────────
+
+@export("zg_version")
+pub fn zg_version() -> u32 {
+    1u32
+}
+
+@export("zg_new")
+pub fn zg_new(seed: u32) -> u64 {
+    let result = std.hot.try_box_new<GameState>(new_state(seed.to_u64()))
+    match result {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("zg_free")
+pub fn zg_free(h: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(h) { 0 } else { -1 }
+}
+
+@export("zg_reset")
+pub fn zg_reset(h: u64, seed: u32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        reset_state(mut st, seed.to_u64())
+        0
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_place")
+pub fn zg_place(h: u64, pad: i32, kind: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        place_tower(mut st, pad, kind)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_upgrade")
+pub fn zg_upgrade(h: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        upgrade_tower(mut st, pad)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_sell")
+pub fn zg_sell(h: u64, pad: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        sell_tower(mut st, pad)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_start_wave")
+pub fn zg_start_wave(h: u64) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        start_wave(mut st)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_step")
+pub fn zg_step(h: u64, dt_ms: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<GameState, i32>(h, |mut st: GameState| -> i32 {
+        step_state(mut st, dt_ms)
+    })
+    match r {
+        .Some(v) => v,
+        .None => -1,
+    }
+}
+
+@export("zg_snapshot")
+pub fn zg_snapshot(h: u64, mut out: [u8]) -> i32 {
+    let st: GameState = std.hot.box_take<GameState>(h)
+    defer std.hot.box_put<GameState>(h, move st)
+    encode_snapshot(mut st, mut out)
+}
+
+pub fn main() -> u8 {
+    0
+}

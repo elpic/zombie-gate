@@ -1,0 +1,193 @@
+/// Little-endian binary snapshot encoder (header, towers, events, entities, walls).
+namespace zombie_gate;
+
+
+// ── Snapshot encoder ───────────────────────────────────────────────────────────────────────────
+
+fn count_alive_vec_enemies(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        if st.enemies[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
+fn count_alive_civ(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.civilians.len() {
+        if st.civilians[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
+fn count_alive_proj(st: GameState) -> u64 {
+    let c = 0u64
+    let i = 0u64
+    while i < st.projectiles.len() {
+        if st.projectiles[i].alive { c += 1 }
+        i += 1
+    }
+    c
+}
+
+fn put_u32(mut out: [u8], at: u64, v: u32) {
+    std.bytes.store_u32_le_slice(mut out, at, v)
+}
+
+fn encode_snapshot(mut st: GameState, mut out: [u8]) -> i32 {
+    let evn = st.events.len()
+    let en = count_alive_vec_enemies(st)
+    let pn = count_alive_proj(st)
+    let civn = count_alive_civ(st)
+    let header_bytes = 21u64 * 4u64
+    let tower_bytes = PAD_N * 24u64
+    let needed = header_bytes + tower_bytes + evn * 32u64 + en * 64u64 + pn * 48u64 + civn * 40u64 + WALL_SEG_N * 12u64
+    if out.len < needed {
+        return -2
+    }
+    st.seq += 1
+    let off = 0u64
+    put_u32(mut out, off, 0x3153475Au32); off += 4u64 // "ZGS1"
+    put_u32(mut out, off, 1u32); off += 4u64
+    put_u32(mut out, off, st.seq); off += 4u64
+    put_u32(mut out, off, st.time_ms); off += 4u64
+    put_u32(mut out, off, st.phase.to_u32()); off += 4u64
+    put_u32(mut out, off, st.wave.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gold.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gate_hp.to_u32()); off += 4u64
+    put_u32(mut out, off, st.gate_max.to_u32()); off += 4u64
+    put_u32(mut out, off, st.kills); off += 4u64
+    put_u32(mut out, off, st.score); off += 4u64
+    put_u32(mut out, off, en.to_u32()); off += 4u64
+    let remaining = if st.queue_idx < st.queue.len() { st.queue.len() - st.queue_idx } else { 0u64 }
+    put_u32(mut out, off, remaining.to_u32()); off += 4u64
+    put_u32(mut out, off, st.queue.len().to_u32()); off += 4u64
+    put_u32(mut out, off, evn.to_u32()); off += 4u64
+    put_u32(mut out, off, pn.to_u32()); off += 4u64
+    put_u32(mut out, off, PAD_N.to_u32()); off += 4u64
+    put_u32(mut out, off, st.wave.to_u32()); off += 4u64 // for wave-complete ratio
+    put_u32(mut out, off, if st.boss_spawned { 1u32 } else { 0u32 }); off += 4u64
+    put_u32(mut out, off, civn.to_u32()); off += 4u64
+    put_u32(mut out, off, WALL_SEG_N.to_u32()); off += 4u64
+
+    // Towers (pad order)
+    let ti = 0u64
+    while ti < PAD_N {
+        let t = st.towers[ti]
+        let kk = if t.kind < 0 { 0u32 } else { (t.kind + 1).to_u32() }
+        let stt = tower_stats(if t.kind < 0 { 0 } else { t.kind }, if t.level < 1 { 1 } else { t.level })
+        let cdm = if stt.cd > 0.0 { (clamp_f64(t.cd / stt.cd, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        let recm = if t.recoil > 0.0 { (clamp_f64(t.recoil / 0.26, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        put_u32(mut out, off, kk); off += 4u64
+        put_u32(mut out, off, t.level.to_u32()); off += 4u64
+        put_u32(mut out, off, enc_angle(t.angle)); off += 4u64
+        put_u32(mut out, off, recm); off += 4u64
+        put_u32(mut out, off, cdm); off += 4u64
+        put_u32(mut out, off, t.invested.to_u32()); off += 4u64
+        ti += 1
+    }
+
+    // Events
+    let ei = 0u64
+    while ei < evn {
+        let e = st.events[ei]
+        put_u32(mut out, off, e.kind.to_u32()); off += 4u64
+        put_u32(mut out, off, e.a.to_u32()); off += 4u64
+        put_u32(mut out, off, e.b.to_u32()); off += 4u64
+        put_u32(mut out, off, e.c.to_u32()); off += 4u64
+        put_u32(mut out, off, enc_pos(e.x)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.y)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.z)); off += 4u64
+        put_u32(mut out, off, enc_pos(e.w)); off += 4u64
+        ei += 1
+    }
+
+    // Enemies
+    let i = 0u64
+    while i < st.enemies.len() {
+        let e = st.enemies[i]
+        if e.alive {
+            let flags = 0u32
+            if e.slow_t > 0.0 { flags |= 1u32 }
+            if e.kind == 4 { flags |= 2u32 }
+            if e.flash_t > 0.0 { flags |= 4u32 }
+            if e.attacking { flags |= 8u32 }
+            put_u32(mut out, off, e.id); off += 4u64
+            put_u32(mut out, off, e.kind.to_u32()); off += 4u64
+            put_u32(mut out, off, flags); off += 4u64
+            put_u32(mut out, off, enc_pos(e.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(e.y)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.hp, 16.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.max_hp, 16.0)); off += 4u64
+            put_u32(mut out, off, enc_angle(e.angle)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.t, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.slow_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(e.flash_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, e.reward.to_u32()); off += 4u64
+            put_u32(mut out, off, e.gate_dmg.to_u32()); off += 4u64
+            put_u32(mut out, off, e.trait.to_u32()); off += 4u64
+            put_u32(mut out, off, e.variant.to_u32()); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        i += 1
+    }
+
+    // Projectiles
+    let pi = 0u64
+    while pi < st.projectiles.len() {
+        let p = st.projectiles[pi]
+        if p.alive {
+            put_u32(mut out, off, p.id); off += 4u64
+            put_u32(mut out, off, p.kind.to_u32()); off += 4u64
+            put_u32(mut out, off, p.src_pad.to_u32()); off += 4u64
+            put_u32(mut out, off, enc_pos(p.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.y)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.z, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.tx)); off += 4u64
+            put_u32(mut out, off, enc_pos(p.ty)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(p.aoe, 32.0)); off += 4u64
+            put_u32(mut out, off, if p.kind == 2 { 1u32 } else { 0u32 }); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        pi += 1
+    }
+
+    // Civilians
+    let cv = 0u64
+    while cv < st.civilians.len() {
+        let c = st.civilians[cv]
+        if c.alive {
+            put_u32(mut out, off, c.id); off += 4u64
+            put_u32(mut out, off, (c.variant + c.state * 8 + c.role * 64 + c.pose * 256 + c.weapon * 1024 + c.miedoso * 4096).to_u32()); off += 4u64
+            put_u32(mut out, off, enc_pos(c.x)); off += 4u64
+            put_u32(mut out, off, enc_pos(c.y)); off += 4u64
+            put_u32(mut out, off, enc_angle(c.angle)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.t, 32.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.infect_t, 1000.0)); off += 4u64
+            put_u32(mut out, off, enc_scale(c.infect_max, 1000.0)); off += 4u64
+            put_u32(mut out, off, c.state.to_u32()); off += 4u64
+            put_u32(mut out, off, 0u32); off += 4u64
+        }
+        cv += 1
+    }
+
+    // Destructible perimeter segments
+    let ws = 0u64
+    while ws < WALL_SEG_N {
+        let sg = st.wall_segs[ws]
+        let stt = wall_seg_state(sg)
+        put_u32(mut out, off, (sg.kind + stt * 4).to_u32()); off += 4u64
+        let hpm = if sg.max_hp > 0.0 { (clamp_f64(sg.hp / sg.max_hp, 0.0, 1.0) * 1000.0).to_u32() } else { 0u32 }
+        put_u32(mut out, off, hpm); off += 4u64
+        put_u32(mut out, off, 0u32); off += 4u64
+        ws += 1
+    }
+
+    st.events.clear()
+    off.to_i32()
+}

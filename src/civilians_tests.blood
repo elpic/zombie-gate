@@ -1,0 +1,416 @@
+/// Tests: civilians
+namespace zombie_gate;
+
+test "villagers gather at the fires, get bitten and turn into walkers" {
+    let st = new_state(33u64)
+    let wi = 0u64
+    while wi < st.civilians.len() {
+        let c = st.civilians[wi]
+        c.weapon = 0
+        st.civilians[wi] = c
+        wi += 1
+    }
+    assert st.civilians.len() == 16u64
+    let c0 = st.civilians[0]
+    assert c0.state == 0
+    // spawn a walker right on top of the first villager
+    let id = spawn_enemy_at(mut st, 0, c0.x + 3.0, c0.y, 470.0, 420.0, 1.0, 1.0)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let c1 = st.civilians[0]
+    assert c1.state == 2 && c1.infect_t > 0.0
+    let infected_ev = st.events.len() > 0u64
+    assert infected_ev
+    // keep ticking until the infection finishes and the walker rises
+    let steps = 0u64
+    while steps < 400u64 && st.civilians[0].alive {
+        tick(mut st, 0.05)
+        steps += 1
+    }
+    assert !st.civilians[0].alive
+    let mut_turned = 0u64
+    let i = 0u64
+    while i < st.enemies.len() {
+        let e = st.enemies[i]
+        if e.alive && e.kind == 6 && e.variant == c0.variant {
+            mut_turned += 1
+        }
+        i += 1
+    }
+    assert mut_turned >= 1u64
+}
+
+test "lookout raises the alarm while the sleeper sleeps until bitten" {
+    let st = new_state(35u64)
+    let watcher = st.civilians[0]
+    let sleeper = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 1 { watcher = c }
+        if c.role == 2 { sleeper = c }
+        i += 1
+    }
+    assert watcher.role == 1 && sleeper.role == 2
+    assert watcher.id != sleeper.id
+    // a zombie 78 px north of the lookout: only the lookout notices at first, but his shout panics the camp
+    let id = spawn_enemy_at(mut st, 0, watcher.x, watcher.y + 78.0, 640.0, 350.0, 1.0, 0.5)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let watcher2 = st.civilians[0]
+    let sleeper2 = st.civilians[0]
+    let fleeing = 0u64
+    let i2 = 0u64
+    while i2 < st.civilians.len() {
+        let c = st.civilians[i2]
+        if c.id == watcher.id { watcher2 = c }
+        if c.id == sleeper.id { sleeper2 = c }
+        if c.state == 1 { fleeing += 1 }
+        i2 += 1
+    }
+    assert watcher2.weapon == 3
+    assert sleeper2.state == 0
+    assert fleeing >= 5u64
+    let panic_ev = false
+    let ei = 0u64
+    while ei < st.events.len() {
+        if st.events[ei].kind == EV_PANIC { panic_ev = true }
+        ei += 1
+    }
+    assert panic_ev
+    // the sleeper is caught right where he lies and turns
+    let id2 = spawn_enemy_at(mut st, 0, sleeper2.x + 3.0, sleeper2.y, 640.0, 350.0, 1.0, 0.5)
+    assert id2 != 0u32
+    tick(mut st, 0.05)
+    let steps = 0u64
+    let sleeper_alive = true
+    while steps < 300u64 && sleeper_alive {
+        tick(mut st, 0.05)
+        steps += 1
+        sleeper_alive = false
+        let k = 0u64
+        while k < st.civilians.len() {
+            let c = st.civilians[k]
+            if c.id == sleeper.id && c.alive { sleeper_alive = true }
+            k += 1
+        }
+        if steps == 1 {
+            // ensure we see the sleeper get infected on the first tick
+            let k = 0u64
+            while k < st.civilians.len() {
+                let c = st.civilians[k]
+                if c.id == sleeper.id { assert c.state == 2 }
+                k += 1
+            }
+        }
+    }
+    assert !sleeper_alive
+}
+
+test "zombies go for the sleeping villager before marching on the castle" {
+    let st = new_state(36u64)
+    let wi = 0u64
+    while wi < st.civilians.len() {
+        let c = st.civilians[wi]
+        c.weapon = 0
+        st.civilians[wi] = c
+        wi += 1
+    }
+    let sleeper = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 2 { sleeper = c }
+        i += 1
+    }
+    assert sleeper.role == 2
+    let id = spawn_enemy_at(mut st, 0, 1200.0, 120.0, 640.0, 350.0, 1.0, 2.0)
+    assert id != 0u32
+    let steps = 0u64
+    let turned = false
+    let damaged = false
+    while steps < 1400u64 && !turned {
+        tick(mut st, 0.05)
+        steps += 1
+        if st.gate_hp < GATE_MAX_HP { damaged = true }
+        let alive = false
+        let k = 0u64
+        while k < st.civilians.len() {
+            let c = st.civilians[k]
+            if c.id == sleeper.id && c.alive { alive = true }
+            k += 1
+        }
+        if !alive { turned = true }
+    }
+    assert turned
+    assert !damaged
+    // with nobody left outside, a walker goes for the castle wall again
+    st.civilians.clear()
+    let id2 = spawn_enemy_at(mut st, 0, 900.0, 350.0, 640.0 + WALL_FACE, 350.0, 1.0, 3.0)
+    assert id2 != 0u32
+    let steps2 = 0u64
+    while steps2 < 3000u64 && st.gate_hp == GATE_MAX_HP {
+        tick(mut st, 0.05)
+        steps2 += 1
+    }
+    assert st.gate_hp < GATE_MAX_HP
+}
+
+test "panicked villagers huddle in fear before cautiously returning" {
+    let st = new_state(37u64)
+    let watcher = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 1 { watcher = c }
+        i += 1
+    }
+    // a slow zombie just beside the lookout: the camp panics
+    let id = spawn_enemy_at(mut st, 0, watcher.x + 60.0, watcher.y + 10.0, 640.0, 350.0, 1.0, 0.1)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let fled_n = 0u64
+    let i2 = 0u64
+    while i2 < st.civilians.len() {
+        let c = st.civilians[i2]
+        if c.role != 3 && c.state == 1 { fled_n += 1 }
+        i2 += 1
+    }
+    assert fled_n >= 5u64
+    // the zombie is gone: they stop running and huddle where they are, away from home
+    let e0 = st.enemies[0]
+    e0.alive = false
+    st.enemies[0] = e0
+    tick(mut st, 0.05)
+    let huddled = 0u64
+    let moved = 0u64
+    let i3 = 0u64
+    while i3 < st.civilians.len() {
+        let c = st.civilians[i3]
+        if c.role != 3 && c.state == 3 {
+            huddled += 1
+            if dist2(c.x, c.y, c.hx, c.hy) > 4.0 { moved += 1 }
+        }
+        i3 += 1
+    }
+    assert huddled >= 5u64
+    assert moved >= 1u64
+    // after a few seconds they are still huddled (no instant return)
+    let t1 = 0u64
+    while t1 < 60u64 {
+        tick(mut st, 0.05)
+        t1 += 1
+    }
+    let still = 0u64
+    let i4 = 0u64
+    while i4 < st.civilians.len() {
+        let c = st.civilians[i4]
+        if c.role != 3 && c.state == 3 { still += 1 }
+        i4 += 1
+    }
+    assert still >= 5u64
+    // after the long calm they cautiously walk back
+    let t2 = 0u64
+    while t2 < 340u64 {
+        tick(mut st, 0.05)
+        t2 += 1
+    }
+    let back = 0u64
+    let i5 = 0u64
+    while i5 < st.civilians.len() {
+        let c = st.civilians[i5]
+        if c.role != 3 && (c.state == 4 || c.state == 0) { back += 1 }
+        i5 += 1
+    }
+    assert back >= 4u64
+}
+
+test "armed villagers swing clubs and spears and can kill a zombie" {
+    let st = new_state(38u64)
+    let club = st.civilians[0]
+    let guard = st.civilians[0]
+    let club_id = 0u32
+    let guard_id = 0u32
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role != 3 && c.weapon == 1 { club = c; club_id = c.id }
+        if c.role != 3 && c.weapon == 3 { guard = c; guard_id = c.id }
+        i += 1
+    }
+    assert club.weapon == 1 && guard.weapon == 3
+    // make sure both are brave (not miedoso) regardless of the roll
+    i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.id == club_id || c.id == guard_id {
+            c.miedoso = 0
+            st.civilians[i] = c
+        }
+        i += 1
+    }
+    // a weakened walker right in front of the club villager
+    let id = spawn_enemy_at(mut st, 0, club.x + 14.0, club.y, 640.0, 350.0, 0.25, 0.6)
+    assert id != 0u32
+    let steps = 0u64
+    let killed = false
+    while steps < 300u64 && !killed {
+        tick(mut st, 0.05)
+        steps += 1
+        let k = 0u64
+        while k < st.enemies.len() {
+            let e = st.enemies[k]
+            if e.id == id && !e.alive { killed = true }
+            k += 1
+        }
+    }
+    assert killed
+    let swung = false
+    let ei = 0u64
+    while ei < st.events.len() {
+        if st.events[ei].kind == EV_SWING { swung = true }
+        ei += 1
+    }
+    assert swung
+}
+
+test "castle guards run to the attacked wall segment and fight the zombies there" {
+    let st = new_state(40u64)
+    // keep only brave guards so the test is deterministic
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == 3 { c.miedoso = 0 }
+        st.civilians[i] = c
+        i += 1
+    }
+    let east = st.civilians[0]
+    let n = 0u64
+    while n < st.civilians.len() {
+        let c = st.civilians[n]
+        if c.role == 3 && c.slot == 1 { east = c }
+        n += 1
+    }
+    assert east.role == 3 && east.weapon == 2
+    // a weak slow walker heading for the east wall (angle 0)
+    let gx = CASTLE_X + WALL_FACE
+    let gy = CASTLE_Y
+    let id = spawn_enemy_at(mut st, 0, CASTLE_X + 238.0, CASTLE_Y, gx, gy, 0.45, 0.9)
+    assert id != 0u32
+    let start_d = dist2(east.x, east.y, gx, gy)
+    let steps = 0u64
+    let fought = false
+    let hurt = false
+    let killed = false
+    let hit_enemy = false
+    while steps < 500u64 && !killed {
+        tick(mut st, 0.05)
+        steps += 1
+        let ci = 0u64
+        while ci < st.civilians.len() {
+            let c = st.civilians[ci]
+            if c.role == 3 && c.slot == 1 {
+                if c.state == 5 { fought = true }
+                let r = std.f64.hypot(c.x - CASTLE_X, c.y - CASTLE_Y)
+                assert r <= GUARD_MAX_R + 1.0 && r >= GUARD_MIN_R - 1.0
+                if dist2(c.x, c.y, gx, gy) < start_d { hurt = true }
+            }
+            ci += 1
+        }
+        let k = 0u64
+        while k < st.enemies.len() {
+            let e = st.enemies[k]
+            if e.id == id {
+                if !e.alive { killed = true }
+                if e.hp < e.max_hp { hit_enemy = true }
+            }
+            k += 1
+        }
+    }
+    assert fought && hurt && hit_enemy && killed
+}
+
+test "miedoso villagers and guards refuse to fight and run instead" {
+    let st = new_state(41u64)
+    // camp club villager turned coward
+    let club = st.civilians[0]
+    let club_id = 0u32
+    let gi = 0u64
+    while gi < st.civilians.len() {
+        let c = st.civilians[gi]
+        if c.role != 3 && c.weapon == 1 {
+            club = c
+            club_id = c.id
+            c.miedoso = 1
+            st.civilians[gi] = c
+        }
+        gi += 1
+    }
+    assert club.weapon == 1 && club.miedoso == 1
+    let id = spawn_enemy_at(mut st, 0, club.x + 18.0, club.y, 640.0, 350.0, 1.0, 0.02)
+    assert id != 0u32
+    tick(mut st, 0.05)
+    let c2 = st.civilians[0]
+    gi = 0u64
+    while gi < st.civilians.len() {
+        if st.civilians[gi].id == club_id { c2 = st.civilians[gi] }
+        gi += 1
+    }
+    assert c2.state == 1
+    let swung = false
+    let ei = 0u64
+    while ei < st.events.len() {
+        if st.events[ei].kind == EV_SWING && st.events[ei].a == club_id.to_i32() { swung = true }
+        ei += 1
+    }
+    assert !swung
+    // a miedoso castle guard near a zombie also bolts without using his weapon
+    let st2 = new_state(42u64)
+    let guard = st2.civilians[0]
+    let guard_id = 0u32
+    let gi2 = 0u64
+    while gi2 < st2.civilians.len() {
+        let c = st2.civilians[gi2]
+        if c.role == 3 {
+            guard = c
+            guard_id = c.id
+            break
+        }
+        gi2 += 1
+    }
+    assert guard.role == 3
+    gi2 = 0u64
+    while gi2 < st2.civilians.len() {
+        let c = st2.civilians[gi2]
+        if c.id == guard_id {
+            c.miedoso = 1
+            st2.civilians[gi2] = c
+        }
+        gi2 += 1
+    }
+    // healthy zombie right in front of the guard (inside the courtyard)
+    let bid = spawn_enemy_at(mut st2, 0, guard.x + 24.0, guard.y, 640.0, 350.0, 1.0, 0.02)
+    assert bid != 0u32
+    let hp0 = st2.enemies[0].hp
+    let steps = 0u64
+    let bolted = false
+    while steps < 12u64 {
+        tick(mut st2, 0.05)
+        steps += 1
+        let ci = 0u64
+        while ci < st2.civilians.len() {
+            let c = st2.civilians[ci]
+            if c.id == guard_id && c.state == 1 { bolted = true }
+            ci += 1
+        }
+    }
+    assert bolted
+    assert st2.enemies[0].hp >= hp0
+    let gswung = false
+    let ei2 = 0u64
+    while ei2 < st2.events.len() {
+        if st2.events[ei2].kind == EV_SWING && st2.events[ei2].a == guard_id.to_i32() { gswung = true }
+        ei2 += 1
+    }
+    assert !gswung
+}
