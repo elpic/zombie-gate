@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES, HOMES } from './config.js?v=5';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES, HOMES, WALL_SHAPE, WALL_GATES } from './config.js?v=6';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
 export const MAP_SCALE = 1.5;                // extended valley & castle scale relative to the original map
@@ -633,8 +633,8 @@ export function buildTerrain(mats) {
     root.add(m);
     return m;
   };
-  ring(238 * MAP_SCALE * S, 0.018, mats.clearingDirt);
-  ring(212 * MAP_SCALE * S, 0.03, mats.clearingCobble);
+  ring(420 * S, 0.018, mats.clearingDirt);
+  ring(368 * S, 0.03, mats.clearingCobble);
 
   // two complete cobbled roads entering from outside the valley into the castle gates
   for (const road of ROADS) {
@@ -670,7 +670,7 @@ export function buildTerrain(mats) {
     if (x < 36 || x > 1884 || y < 39 || y > 1052) return false;
     if (simDistToRoads(x, y) < laneMin) return false;
     if (simDistToPads(x, y) < padMin) return false;
-    if (simDistToCastle(x, y) < 244 * MAP_SCALE) return false;
+    if (simDistToCastle(x, y) < 420) return false;
     if (simDistToCamp(x, y) < 52) return false;
     if (simDistToBraziers(x, y) < 34) return false;
     if (simDistToHomes(x, y) < 68) return false;
@@ -774,7 +774,7 @@ export function buildTerrain(mats) {
   const scrubGeo = new THREE.ConeGeometry(0.55, 1.1, 5);
   for (let i = 0; i < 255; i++) {
     const x = 30 + rng() * 1860, y = 36 + rng() * 1020;
-    if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 236 * MAP_SCALE || simDistToPads(x, y) < 48) continue;
+    if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 420 || simDistToPads(x, y) < 48) continue;
     if (simDistToCamp(x, y) < 46 || simDistToBraziers(x, y) < 28 || simDistToHomes(x, y) < 62) continue;
     const s = mesh(scrubGeo, scrubMat, wx(x), 0.5, wz(y), false, false);
     s.scale.set(0.7 + rng() * 0.9, 0.6 + rng() * 1.1, 0.7 + rng() * 0.9);
@@ -1390,11 +1390,26 @@ function addWindow(parent, mats, x, y, z, ry, w, h, mode = 'warm', style = 'rect
 }
 
 // ── Destructible perimeter: 8 timber gates (even segments) + 8 stone-block walls (odd) ───────
-const WALL_SEG_N = 16;
-const WALL_SEG_ARC = Math.PI * 2 / WALL_SEG_N;
+const WALL_SEG_N = WALL_SHAPE.length;
 const CASTLE_SCALE = 1.5;
-const KEEP_SCALE = 1.5;
-const WALL_R = 180 * S * CASTLE_SCALE;
+const KEEP_SCALE = 1.65;
+const CASTLE_TOWER_SCALE = 1.75;
+const WALL_Y_SCALE = 1.8;
+const WALL_Z_SCALE = 1.5;
+const BASE_SEG_WIDTH = 17.6;
+const WALL_VERT_WORLD = WALL_SHAPE.map(([x, y]) => [x * S, y * S]);
+const WALL_EDGES = WALL_VERT_WORLD.map((a, i) => {
+  const b = WALL_VERT_WORLD[(i + 1) % WALL_SEG_N];
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const len = Math.hypot(dx, dz) || 1;
+  return {
+    len,
+    mx: (a[0] + b[0]) * 0.5,
+    mz: (a[1] + b[1]) * 0.5,
+    nx: dz / len,
+    nz: -dx / len,
+  };
+});
 
 function addGateFrame(g, mats, state) {
   const pier = new THREE.BoxGeometry(2.5, 8.5, 4.6);
@@ -1665,11 +1680,12 @@ function addStoneBlocks(g, mats, state, rng) {
 }
 
 function buildWallSegment(mats, segIdx, kind) {
-  const a0 = segIdx * WALL_SEG_ARC;
+  const edge = WALL_EDGES[segIdx];
   const seg = new THREE.Group();
-  seg.position.set(Math.cos(a0) * WALL_R, 0, Math.sin(a0) * WALL_R);
-  seg.rotation.y = Math.PI / 2 - a0;
-  seg.scale.setScalar(CASTLE_SCALE);
+  seg.position.set(edge.mx, 0, edge.mz);
+  seg.rotation.y = Math.atan2(edge.nx, edge.nz);
+  // fit the segment tangent to its polygon edge while keeping tall, chunky walls
+  seg.scale.set(edge.len / BASE_SEG_WIDTH, WALL_Y_SCALE, WALL_Z_SCALE);
   const states = [];
   for (let st = 0; st < 4; st++) {
     const raw = new THREE.Group();
@@ -1686,26 +1702,46 @@ function buildWallSegment(mats, segIdx, kind) {
     seg.add(merged);
     states.push(merged);
   }
-  return { seg, states, kind, a0, state: 0, hitT: 0, jiggling: false };
+  return {
+    seg, states, kind,
+    a0: Math.atan2(edge.mz, edge.mx),
+    baseX: edge.mx, baseZ: edge.mz, nx: edge.nx, nz: edge.nz,
+    state: 0, hitT: 0, jiggling: false,
+  };
 }
 
 export function buildCastle(mats) {
   const g = new THREE.Group();
   const fires = [];
-  const R = 180 * S * CASTLE_SCALE; // 67.5
   const wallH = 10.5;
-  const wallT = 2.4;
+  // courtyard floor matching the irregular polygonal curtain wall
+  const floorPos = [0, 0.25, 0];
+  const floorUv = [0.5, 0.5];
+  let fminX = Infinity, fmaxX = -Infinity, fminZ = Infinity, fmaxZ = -Infinity;
+  for (const [vx, vz] of WALL_VERT_WORLD) {
+    fminX = Math.min(fminX, vx); fmaxX = Math.max(fmaxX, vx);
+    fminZ = Math.min(fminZ, vz); fmaxZ = Math.max(fmaxZ, vz);
+  }
+  for (const [vx, vz] of WALL_VERT_WORLD) {
+    const ix = vx * 0.985, iz = vz * 0.985;
+    floorPos.push(ix, 0.25, iz);
+    floorUv.push((ix - fminX) / (fmaxX - fminX), (iz - fminZ) / (fmaxZ - fminZ));
+  }
+  const floorIdx = [];
+  for (let i = 0; i < WALL_SEG_N; i++) floorIdx.push(0, 1 + ((i + 1) % WALL_SEG_N), 1 + i);
+  const floorGeo = new THREE.BufferGeometry();
+  floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
+  floorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(floorUv, 2));
+  floorGeo.setIndex(floorIdx);
+  floorGeo.computeVertexNormals();
+  g.add(mesh(floorGeo, mats.courtyard, 0, 0, 0, false, true));
 
-  // courtyard floor
-  const floor = mesh(new THREE.CylinderGeometry(R - 2, R - 1, 0.5, 48), mats.courtyard, 0, 0.25, 0, false, true);
-  g.add(floor);
-
-  // Destructible perimeter: 16 separate segments (8 timber gates + 8 stone wall stretches),
+  // Destructible perimeter: 16 separate segments (4 timber gates + 12 stone wall stretches),
   // each pre-built in four damage states (intact, cracked, heavily damaged, breached).
   const wallRoot = new THREE.Group();
   const wallSegs = [];
   for (let sgi = 0; sgi < WALL_SEG_N; sgi++) {
-    const rec = buildWallSegment(mats, sgi, sgi % 2 === 0 ? 0 : 1);
+    const rec = buildWallSegment(mats, sgi, WALL_GATES.includes(sgi) ? 0 : 1);
     wallRoot.add(rec.seg);
     wallSegs.push(rec);
   }
@@ -1716,7 +1752,7 @@ export function buildCastle(mats) {
     const X = wx(tw.x), Z = wz(tw.y);
     const tg = new THREE.Group();
     tg.position.set(X, 0, Z);
-    tg.scale.setScalar(CASTLE_SCALE);
+    tg.scale.setScalar(CASTLE_TOWER_SCALE);
     tg.add(mesh(new THREE.CylinderGeometry(5.0, 5.7, 4.0, 14), mats.stoneDark, 0, 2.0, 0));
     tg.add(mesh(new THREE.CylinderGeometry(4.7, 5.0, wallH + 9, 14), mats.stoneTower, 0, 2 + (wallH + 9) / 2, 0));
     // corbelled top
@@ -1744,15 +1780,16 @@ export function buildCastle(mats) {
     tg.add(mesh(new THREE.CylinderGeometry(1.0, 0.7, 1.0, 10), mats.iron, bx, 12.4, bz));
     tg.add(mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.2, 10), mats.dark, bx, 12.92, bz, false));
     g.add(tg);
-    const fx = X + bx * CASTLE_SCALE, fz = Z + bz * CASTLE_SCALE;
-    fires.push({ x: fx, y: 13.6 * CASTLE_SCALE, z: fz, kind: 'castle', size: 0.95 * CASTLE_SCALE, lightY: 13.8 * CASTLE_SCALE, radius: 30 * CASTLE_SCALE, intensity: 95, color: 0xffa64a });
+    const fx = X + bx * CASTLE_TOWER_SCALE, fz = Z + bz * CASTLE_TOWER_SCALE;
+    fires.push({ x: fx, y: 13.6 * CASTLE_TOWER_SCALE, z: fz, kind: 'castle', size: 0.95 * CASTLE_TOWER_SCALE, lightY: 13.8 * CASTLE_TOWER_SCALE, radius: 30 * CASTLE_TOWER_SCALE, intensity: 95, color: 0xffa64a });
   }
 
-  // brazier fires on the eight gatehouse roofs (the gatehouses themselves live in the wall segments)
-  for (let k = 0; k < 8; k++) {
-    const a = k * Math.PI / 4;
-    const gxw = Math.cos(a) * (R + 0.6 * CASTLE_SCALE), gzw = Math.sin(a) * (R + 0.6 * CASTLE_SCALE);
-    fires.push({ x: gxw, y: 13.5 * CASTLE_SCALE, z: gzw, kind: 'flame', size: 0.9 * CASTLE_SCALE, lightY: 13.5 * CASTLE_SCALE, radius: 20 * CASTLE_SCALE, intensity: 0, color: 0xffa64a });
+  // brazier fires on the four gatehouse roofs (the gatehouses live in the wall segments)
+  for (const gateIdx of WALL_GATES) {
+    const edge = WALL_EDGES[gateIdx];
+    const gxw = edge.mx + edge.nx * 0.6 * WALL_Z_SCALE;
+    const gzw = edge.mz + edge.nz * 0.6 * WALL_Z_SCALE;
+    fires.push({ x: gxw, y: 13.5 * WALL_Y_SCALE, z: gzw, kind: 'flame', size: 0.9 * WALL_Y_SCALE, lightY: 13.5 * WALL_Y_SCALE, radius: 20 * WALL_Y_SCALE, intensity: 0, color: 0xffa64a });
   }
 
   // keep: massive tiered central donjon
@@ -3438,9 +3475,9 @@ export class World3D {
         rec.hitT = Math.max(0, rec.hitT - dt);
         const k = rec.hitT / 0.22;
         const push = Math.sin(k * 38.0) * 0.16 * k;
-        rec.seg.position.set(Math.cos(rec.a0) * (WALL_R + push), 0, Math.sin(rec.a0) * (WALL_R + push));
+        rec.seg.position.set(rec.baseX + rec.nx * push, 0, rec.baseZ + rec.nz * push);
       } else if (rec.jiggling) {
-        rec.seg.position.set(Math.cos(rec.a0) * WALL_R, 0, Math.sin(rec.a0) * WALL_R);
+        rec.seg.position.set(rec.baseX, 0, rec.baseZ);
         rec.jiggling = false;
       }
       const st = wallSegs[i].state;
@@ -3449,9 +3486,7 @@ export class World3D {
       rec.state = st;
       for (let s = 0; s < 4; s++) rec.states[s].visible = s === st;
       if (prev >= 0 && st > prev && st < 3) {
-        const a = rec.a0;
-        const rr = rec.kind === 0 ? 47.2 : 46.0;
-        const X = Math.cos(a) * rr, Z = Math.sin(a) * rr;
+        const X = rec.baseX + rec.nx * 1.0, Z = rec.baseZ + rec.nz * 1.0;
         if (rec.kind === 0) {
           this.spawnBurst(X, 4.0, Z, 8 + st * 5, { color: [0.58, 0.42, 0.25], speed: 4.2, life: 0.55, size: 0.7, gravity: -11, colorJitter: true });
           this.spawnBurst(X, 6.5, Z, 5 + st * 2, { color: [1.0, 0.8, 0.5], speed: 3.2, life: 0.35, size: 0.55, gravity: -8 });

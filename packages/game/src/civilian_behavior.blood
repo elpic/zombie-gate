@@ -182,9 +182,13 @@ fn clamp_stroller(mut this: zombie_gate.civilians.Civilian, patrolling: bool) ->
     let cdx = this.position.x - zombie_gate.core.CASTLE_X
     let cdy = this.position.y - zombie_gate.core.CASTLE_Y
     let cd = std.f64.hypot(cdx, cdy)
-    if cd > 0.001 && cd < 333.0 {
-        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
-        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
+    if cd > 0.001 {
+        let castle_angle = std.f64.atan2(cdy, cdx)
+        let keepout = zombie_gate.walls.wall_contact_radius(castle_angle) + 55.0
+        if cd < keepout {
+            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * keepout
+            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * keepout
+        }
     }
     this
 }
@@ -385,13 +389,14 @@ fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: GameStat
         }
         return this
     }
-    let enemy_castle_distance = std.f64.hypot(threat.position.x - zombie_gate.core.CASTLE_X, threat.position.y - zombie_gate.core.CASTLE_Y)
+    let threat_inside = zombie_gate.walls.wall_inside(threat.position.x, threat.position.y)
     let defense_x = threat.position.x
     let defense_y = threat.position.y
-    if enemy_castle_distance >= zombie_gate.civilians.GUARD_WALL_INNER_RADIUS { // outside the curtain wall
+    if !threat_inside { // outside the polygonal curtain wall: stand inside the wall face nearest the threat
         let angle = std.f64.atan2(threat.position.y - zombie_gate.core.CASTLE_Y, threat.position.x - zombie_gate.core.CASTLE_X)
-        defense_x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * zombie_gate.civilians.GUARD_DEFENSE_RADIUS
-        defense_y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * zombie_gate.civilians.GUARD_DEFENSE_RADIUS
+        let defend_radius = zombie_gate.walls.wall_contact_radius(angle) - zombie_gate.civilians.GUARD_DEFENSE_INSET
+        defense_x = zombie_gate.core.CASTLE_X + std.f64.cos(angle) * defend_radius
+        defense_y = zombie_gate.core.CASTLE_Y + std.f64.sin(angle) * defend_radius
     }
     this.activity = zombie_gate.civilians.Activity.Fighting
     this.calm_timer = zombie_gate.core.Timer.finished()
@@ -401,7 +406,7 @@ fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: GameStat
     let target_distance = std.f64.hypot(defense_x - this.position.x, defense_y - this.position.y)
     let in_reach = threat.distance_squared <= reach * reach * 0.55
     if target_distance > 2.5 && !in_reach {
-        let speed = if enemy_castle_distance < zombie_gate.civilians.GUARD_WALL_INNER_RADIUS { zombie_gate.civilians.GUARD_CHASE_SPEED } else { zombie_gate.civilians.GUARD_WALK_SPEED }
+        let speed = if threat_inside { zombie_gate.civilians.GUARD_CHASE_SPEED } else { zombie_gate.civilians.GUARD_WALK_SPEED }
         this.move_towards(defense_x, defense_y, speed, delta)
         this = this.guard_clamp()
     }
@@ -431,9 +436,13 @@ fn camp_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civil
     let cdx = this.position.x - zombie_gate.core.CASTLE_X
     let cdy = this.position.y - zombie_gate.core.CASTLE_Y
     let cd = std.f64.hypot(cdx, cdy)
-    if cd > 0.001 && cd < 333.0 {
-        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
-        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
+    if cd > 0.001 {
+        let castle_angle = std.f64.atan2(cdy, cdx)
+        let keepout = zombie_gate.walls.wall_contact_radius(castle_angle) + 55.0
+        if cd < keepout {
+            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * keepout
+            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * keepout
+        }
     }
     this.distance_walked += step
     this.facing.radians = std.f64.atan2(step_y, step_x)

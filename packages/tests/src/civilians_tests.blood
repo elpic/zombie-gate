@@ -176,7 +176,7 @@ test "zombies go for the sleeping villager before marching on the castle" {
     assert !damaged
     // with nobody left outside, a walker goes for the castle wall again
     st.civilians.clear()
-    let id2 = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, 900.0, 350.0, 1.0, 3.0)
+    let id2 = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 500.0, zombie_gate.core.CASTLE_Y, 1.0, 3.0)
     assert id2 != 0u32
     let steps2 = 0u64
     while steps2 < 3000u64 && st.keep_health.current == 1000.0 {
@@ -322,10 +322,13 @@ test "castle guards run to the attacked wall segment and fight the zombies there
         n += 1
     }
     assert east.role == zombie_gate.civilians.CivilianRole.CastleGuard && east.weapon == zombie_gate.civilians.Weapon.Staff
-    // a weak slow walker heading for the east wall (angle 0)
-    let gx = zombie_gate.core.CASTLE_X + zombie_gate.core.WALL_FACE
-    let gy = zombie_gate.core.CASTLE_Y
-    let id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 238.0, zombie_gate.core.CASTLE_Y, 0.45, 0.9)
+    // a weak slow walker heading for the east wall stretch (segment 5)
+    let east_wall = zombie_gate.walls.wall_segment_point(5u64)
+    let gx = east_wall.x
+    let gy = east_wall.y
+    let edx = gx - zombie_gate.core.CASTLE_X
+    let edy = gy - zombie_gate.core.CASTLE_Y
+    let id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + edx * 1.35, zombie_gate.core.CASTLE_Y + edy * 1.35, 0.45, 0.9)
     assert id != 0u32
     let start_distance = zombie_gate.core.squared_distance(east.position.x, east.position.y, gx, gy)
     let steps = 0u64
@@ -342,7 +345,8 @@ test "castle guards run to the attacked wall segment and fight the zombies there
             if c.role == zombie_gate.civilians.CivilianRole.CastleGuard && c.slot == 1 {
                 if c.activity == zombie_gate.civilians.Activity.Fighting { fought = true }
                 let r = std.f64.hypot(c.position.x - zombie_gate.core.CASTLE_X, c.position.y - zombie_gate.core.CASTLE_Y)
-                assert r <= zombie_gate.civilians.GUARD_MAX_RADIUS + 1.0 && r >= zombie_gate.civilians.GUARD_MIN_RADIUS - 1.0
+                assert r >= zombie_gate.civilians.GUARD_MIN_RADIUS - 1.0
+                assert zombie_gate.walls.wall_inside(c.position.x, c.position.y)
                 if zombie_gate.core.squared_distance(c.position.x, c.position.y, gx, gy) < start_distance { moved = true }
             }
             ci += 1

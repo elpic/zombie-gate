@@ -262,9 +262,13 @@ fn relax_civilian_crowding(mut st: GameState) {
                 let cdx = person.position.x - zombie_gate.core.CASTLE_X
                 let cdy = person.position.y - zombie_gate.core.CASTLE_Y
                 let cd = std.f64.hypot(cdx, cdy)
-                if cd > 0.001 && cd < 333.0 {
-                    person.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
-                    person.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
+                if cd > 0.001 {
+                    let castle_angle = std.f64.atan2(cdy, cdx)
+                    let keepout = zombie_gate.walls.wall_contact_radius(castle_angle) + 55.0
+                    if cd < keepout {
+                        person.position.x = zombie_gate.core.CASTLE_X + cdx / cd * keepout
+                        person.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * keepout
+                    }
                 }
             }
             st.civilians[k] = person

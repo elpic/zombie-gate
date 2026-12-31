@@ -45,8 +45,11 @@ rebuilding the simulation core. Three.js 0.170.0 is vendored under `web/vendor/`
 
 ### Breakable walls & gates
 
-The perimeter is **16 destructible segments** — eight timber gates (even segments, 180 HP) and
-eight stone-block wall stretches between them (odd segments, 280 HP). Every attack on a segment
+The curtain wall is an **irregular 16-vertex convex polygon** (`WALL_SHAPE` in `web/config.js`,
+mirrored by `WALL_VERTEX_X/Y` in `packages/walls/src/wall_geometry.blood`) — a lopsided chamfered
+rectangle with unequal sides, not a circle. Its perimeter is **16 destructible segments**:
+**four timber gates** (edges 4, 7, 12 and 15, 180 HP) and **twelve stone-block wall stretches**
+(280 HP). Every attack on a segment
 throws splinters/stone chips and shakes the camera, and each segment has four visible damage
 states:
 
@@ -95,12 +98,15 @@ chasing live prey). When no one is within reach they press on to the castle, bec
 people inside — and there they hack at the wall segment they reach rather than dying on it.
 
 The valley map is **1920×1120** sim px (480×280 world units), with the castle centre at
-`(960, 560)`: the curtain wall radius, eight wall towers and central keep are all scaled **1.5×**
-so the stronghold dominates the surrounding human-scale (6-unit-tall) cottages; the central keep
-footprint matches the 111 px keep collision radius, and its great oak door is ~8.6 world units tall.
-The keep's `KEEP_SCALE` and wall segments' `CASTLE_SCALE` live in `web/world3d.js`, mirrored by
-`CASTLE_X/Y`, `WALL_FACE`/`GATE_FACE`, `KEEP_RADIUS`, pad/crypt/spawn tables and guard radii in the
-Blood packages.
+`(960, 560)`. The stronghold is deliberately massive next to the human-scale (6-unit-tall)
+cottages: an irregular polygon curtain wall spanning roughly 190×126 world units (radial contact
+`237–377` sim px), wall segments scaled **1.8× tall** and fitted tangent to their polygon edge,
+eight round wall towers at **1.75×**, and a central keep at `KEEP_SCALE = 1.65` matching its
+111 px collision radius; its great oak door is ~13 world units tall. Collision/targeting follows
+the same polygon through `wall_contact_radius(angle)`, `wall_segment_point(idx)`,
+`wall_segment_inward_point(idx)` and `wall_inside(x,y)`; guards clamp against the polygon wall and
+defend just inside it. The geometry constants live in `web/world3d.js` + `web/config.js` and are
+mirrored by `CASTLE_X/Y`, `KEEP_RADIUS`, pad/crypt/spawn tables and guard radii in Blood.
 
 ### Villagers & campfire
 
@@ -275,12 +281,12 @@ these symbol references to build the dependency graph, so targeted test runs are
   ACES tone mapping, shadow-mapped cool moon directional light, hemisphere + ambient fill, and
   ~18 dynamic point lights (castle tower braziers, keep, four roadside bonfires, a graveyard
   spirit light, built tower glows, muzzle/explosion/lightning flashes, projectile light, boss aura).
-- **Castle & terrain** — a destructible perimeter of 16 separate segments (8 stone piers-and-lintel
-  gatehouses with timber doors and braziers, and 8 stone-block wall stretches) each pre-built in
-  four damage-state meshes and swapped live as Blood reports damage; eight round wall towers with
+- **Castle & terrain** — a destructible **polygonal** perimeter of 16 separate segments
+  (4 stone piers-and-lintel gatehouses with timber doors and braziers, and 12 stone-block wall
+  stretches), each pre-built in four damage-state meshes and swapped live as Blood reports damage; eight round wall towers placed on polygon vertices with
   crenellations, arrow-loop windows and slate cone roofs; a tiered central keep with turrets,
   banners and framed mullioned windows (warm/dim/unlit mix); two complete cobbled roads with
-  shoulders/kerbs, circular courtyard; dead forest props and seeded procedural mountain ridges
+  shoulders/kerbs, polygonal cobbled courtyard; dead forest props and seeded procedural mountain ridges
   framing the horizon. Static geometry is merged by material into a handful of draw calls.
 - **Fire & windows** — crossed-quad procedural flame shader with layered orange/yellow/white
   tongues, sway and turbulence on every brazier/bonfire, embers/smoke, flickering pooled lights;
@@ -310,7 +316,7 @@ these symbol references to build the dependency graph, so targeted test runs are
   7-unit gate door, 10.5-unit curtain wall, 38-unit towers); feet are planted on the ground with a
   stride-synced drop instead of a float, and the GLSL walk phase is driven by distance travelled
   (`e.t`), so cadence matches real speed and slows under frost. In Blood, a walker's contact radius
-  follows the wall face (178.5 px) and the protruding gatehouses (188 px) at each of the 8 gates,
+  follows the polygon wall face (radial contact via `wall_contact_radius(angle)`),
   separation (14 px) matches the smaller bodies, and steering slides around raised tower pads and
   the four walled crypts (`CRYPTS` in config.js, mirrored in the wasm core) instead of clipping
   through them.

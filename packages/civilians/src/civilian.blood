@@ -25,14 +25,13 @@ pub const REANIMATION_SECONDS: f64 = 1.8
 // Castle guards: four armed defenders posted inside the courtyard who run to whatever part of the
 // wall is under attack (or chase intruders who have breached the walls).
 pub const MIEDOSO_CHANCE: f64 = 0.38             // chance any villager/guard is too scared to fight
-pub const GUARD_DEFENSE_RADIUS: f64 = 245.25      // stand just inside the wall to stab out at attackers
-pub const GUARD_MAX_RADIUS: f64 = 246.75          // guards never leave the curtain wall
+pub const GUARD_DEFENSE_INSET: f64 = 24.0         // stand this far inside the polygon wall to stab out
+pub const GUARD_WALL_INSET: f64 = 18.0            // guards never get closer than this to the curtain wall
 pub const GUARD_MIN_RADIUS: f64 = 129.0           // and never clip into the keep
 pub const GUARD_WALK_SPEED: f64 = 64.0
 pub const GUARD_CHASE_SPEED: f64 = 80.0
-pub const GUARD_ALERT_RADIUS: f64 = 352.5       // a threat this close to the castle pulls brave guards
+pub const GUARD_ALERT_RADIUS: f64 = 430.0       // a threat this close to the castle pulls brave guards
 pub const GUARD_FEAR_RADIUS: f64 = 142.5         // a miedoso guard bolts when a threat is this close
-pub const GUARD_WALL_INNER_RADIUS: f64 = 252.0  // guards chase intruders inside the curtain wall
 pub const GUARD_CALM_SECONDS: f64 = 11.0
 
 // Some people will put down a neighbour who might be infected before they turn.
@@ -179,9 +178,11 @@ pub fn Civilian.guard_clamp(mut this: Civilian) -> Civilian {
     let cdy = this.position.y - zombie_gate.core.CASTLE_Y
     let cd = std.f64.hypot(cdx, cdy)
     if cd > 0.001 {
-        if cd > GUARD_MAX_RADIUS {
-            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * GUARD_MAX_RADIUS
-            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * GUARD_MAX_RADIUS
+        let angle = std.f64.atan2(cdy, cdx)
+        let wall_limit = zombie_gate.walls.wall_contact_radius(angle) - GUARD_WALL_INSET
+        if cd > wall_limit {
+            this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * wall_limit
+            this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * wall_limit
         } else if cd < GUARD_MIN_RADIUS {
             this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * GUARD_MIN_RADIUS
             this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * GUARD_MIN_RADIUS

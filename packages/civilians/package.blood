@@ -1,4 +1,7 @@
 Package {
     name: "zombie-gate-civilians"
-    deps: [Dep { name: "zombie-gate-kernel" }]
+    deps: [
+        Dep { name: "zombie-gate-kernel" }
+        Dep { name: "zombie-gate-walls" }
+    ]
 }

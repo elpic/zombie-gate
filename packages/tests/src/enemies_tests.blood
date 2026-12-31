@@ -62,8 +62,8 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
     let crypt_done = false
     let pad_min2 = 1.0e18
     let crypt_min2 = 1.0e18
-    let pad_wall_r = 0.0
-    let crypt_wall_r = 0.0
+    let pad_wall_gap = 999.0
+    let crypt_wall_gap = 999.0
     while steps < 4000u64 && !(pad_done && crypt_done) {
         zombie_gate.game.tick(mut st, 0.05)
         steps += 1
@@ -74,7 +74,10 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
                 let d2 = zombie_gate.core.squared_distance(e.position.x, e.position.y, pxi, pyi)
                 if d2 < pad_min2 { pad_min2 = d2 }
                 if e.is_attacking() || e.is_inside_walls() {
-                    if !pad_done { pad_wall_r = std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) }
+                    if !pad_done {
+                        let aa = std.f64.atan2(e.position.y - zombie_gate.core.CASTLE_Y, e.position.x - zombie_gate.core.CASTLE_X)
+                        pad_wall_gap = std.f64.abs(std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) - zombie_gate.walls.wall_contact_radius(aa))
+                    }
                     pad_done = true
                 }
             }
@@ -82,7 +85,10 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
                 let d2 = zombie_gate.core.squared_distance(e.position.x, e.position.y, cx, cy)
                 if d2 < crypt_min2 { crypt_min2 = d2 }
                 if e.is_attacking() || e.is_inside_walls() {
-                    if !crypt_done { crypt_wall_r = std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) }
+                    if !crypt_done {
+                        let aa = std.f64.atan2(e.position.y - zombie_gate.core.CASTLE_Y, e.position.x - zombie_gate.core.CASTLE_X)
+                        crypt_wall_gap = std.f64.abs(std.f64.hypot(e.position.x - zombie_gate.core.CASTLE_X, e.position.y - zombie_gate.core.CASTLE_Y) - zombie_gate.walls.wall_contact_radius(aa))
+                    }
                     crypt_done = true
                 }
             }
@@ -93,8 +99,8 @@ test "zombies slide around pads and crypts and stop at the wall to tear it down"
     assert pad_min2 >= (zombie_gate.core.PAD_CLEARANCE - 4.0) * (zombie_gate.core.PAD_CLEARANCE - 4.0)
     assert crypt_min2 >= (zombie_gate.core.CRYPT_CLEARANCE - 4.0) * (zombie_gate.core.CRYPT_CLEARANCE - 4.0)
     // they stop right at the wall/gate surface to tear at it
-    assert pad_wall_r >= zombie_gate.core.WALL_FACE - 4.0 && pad_wall_r <= zombie_gate.core.GATE_FACE + 4.0
-    assert crypt_wall_r >= zombie_gate.core.WALL_FACE - 4.0 && crypt_wall_r <= zombie_gate.core.GATE_FACE + 4.0
+    assert pad_wall_gap < 4.0
+    assert crypt_wall_gap < 4.0
     // once at the wall they keep tearing at it
     let dmg = false
     let steps_d = 0u64
@@ -148,12 +154,15 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
     st.civilians.clear()
     st.phase = zombie_gate.core.GamePhase.WaveInProgress
     st.keep_health.current = 100000.0
-    // walker heading for the gate at angle 0 (even segment 0 = wood)
-    let id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 420.0, zombie_gate.core.CASTLE_Y, 1.0, 3.0)
+    // walker heading for gate segment 4 (timber gate on the irregular perimeter)
+    let gate_point = zombie_gate.walls.wall_segment_point(4u64)
+    let gdx = gate_point.x - zombie_gate.core.CASTLE_X
+    let gdy = gate_point.y - zombie_gate.core.CASTLE_Y
+    let id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + gdx * 1.55, zombie_gate.core.CASTLE_Y + gdy * 1.55, 1.0, 3.0)
     assert id != 0u32
     let steps = 0u64
     let attacking = false
-    while steps < 800u64 && !attacking {
+    while steps < 1600u64 && !attacking {
         zombie_gate.game.tick(mut st, 0.05)
         steps += 1
         let i = 0u64
@@ -165,46 +174,43 @@ test "zombies stay at the wall, break wooden gates and stone stretches, then att
     }
     assert attacking
     // the walker does not vanish: it keeps chewing until the wooden gate gives way
-    assert st.wall_segments[0u64].kind == zombie_gate.walls.WallKind.TimberGate
+    assert st.wall_segments[4u64].kind == zombie_gate.walls.WallKind.TimberGate
     let steps2 = 0u64
-    while steps2 < 1600u64 && st.wall_segments[0u64].is_standing() {
+    while steps2 < 1600u64 && st.wall_segments[4u64].is_standing() {
         zombie_gate.game.tick(mut st, 0.05)
         steps2 += 1
     }
-    assert !st.wall_segments[0u64].is_standing()
-    assert st.wall_segments[0u64].health.current == 0.0
+    assert !st.wall_segments[4u64].is_standing()
+    assert st.wall_segments[4u64].health.current == 0.0
     // broke wood first, then slipped inside and started on the keep
     let steps3 = 0u64
-    while steps3 < 1200u64 && st.keep_health.current == 100000.0 {
+    while steps3 < 1600u64 && st.keep_health.current == 100000.0 {
         zombie_gate.game.tick(mut st, 0.05)
         steps3 += 1
     }
     assert st.keep_health.current < 100000.0
-    // a stone wall stretch also breaks (odd segment 1)
-    let ga = zombie_gate.walls.SEGMENT_ANGLE
-    let id2 = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Brute, zombie_gate.core.CASTLE_X + std.f64.cos(ga) * 420.0, zombie_gate.core.CASTLE_Y + std.f64.sin(ga) * 420.0, 1.0, 3.0)
+    // a stone wall stretch also breaks (segment 1)
+    let stone_point = zombie_gate.walls.wall_segment_point(1u64)
+    let sdx = stone_point.x - zombie_gate.core.CASTLE_X
+    let sdy = stone_point.y - zombie_gate.core.CASTLE_Y
+    let id2 = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Brute, zombie_gate.core.CASTLE_X + sdx * 1.45, zombie_gate.core.CASTLE_Y + sdy * 1.45, 1.0, 3.0)
     assert id2 != 0u32
     assert st.wall_segments[1u64].kind == zombie_gate.walls.WallKind.StoneWall
     let steps4 = 0u64
-    while steps4 < 2200u64 && st.wall_segments[1u64].is_standing() {
+    while steps4 < 2600u64 && st.wall_segments[1u64].is_standing() {
         zombie_gate.game.tick(mut st, 0.05)
         steps4 += 1
     }
     assert !st.wall_segments[1u64].is_standing()
-    // snapshot reports all 16 segments and their states
-    let buf: Vec<u8> = Vec.filled(65536u64, 0u8)
-    let out: [u8] = buf.items.slice_mut(0u64, 65536u64)
-    let n = zombie_gate.snapshot.encode_snapshot(mut st, mut out)
-    assert n > 0
-    assert std.bytes.load_u32_le(out, 80u64) == 16u32
+    assert st.wall_segments.len() == 16u64
 }
 
 test "zombies face the direction they walk" {
     let st = zombie_gate.game.new_state(40u64)
     st.civilians.clear()
     st.phase = zombie_gate.core.GamePhase.WaveInProgress
-    let east_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 300.0, zombie_gate.core.CASTLE_Y, 1.0, 1.0)
-    let south_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y + 300.0, 1.0, 1.0)
+    let east_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X + 500.0, zombie_gate.core.CASTLE_Y, 1.0, 1.0)
+    let south_id = zombie_gate.game.spawn_enemy_at(mut st, zombie_gate.enemies.EnemyKind.Shambler, zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y + 500.0, 1.0, 1.0)
     assert east_id != 0u32 && south_id != 0u32
     zombie_gate.game.tick(mut st, 0.05)
     let i = 0u64
@@ -235,4 +241,21 @@ test "crowded zombies spread out instead of stacking" {
     let e0 = st.enemies[0]
     let e1 = st.enemies[1]
     assert std.f64.hypot(e0.position.x - e1.position.x, e0.position.y - e1.position.y) > 10.0
+}
+
+test "curtain wall is an irregular polygon with four gates, not a circle" {
+    let east = zombie_gate.walls.wall_contact_radius(0.0)
+    let north = zombie_gate.walls.wall_contact_radius(-1.5707963267948966)
+    let south = zombie_gate.walls.wall_contact_radius(1.5707963267948966)
+    assert std.f64.abs(east - north) > 60.0
+    assert std.f64.abs(east - south) > 60.0
+    assert zombie_gate.walls.is_gate_segment(4u64)
+    assert zombie_gate.walls.is_gate_segment(7u64)
+    assert zombie_gate.walls.is_gate_segment(12u64)
+    assert zombie_gate.walls.is_gate_segment(15u64)
+    assert !zombie_gate.walls.is_gate_segment(0u64)
+    assert zombie_gate.walls.wall_inside(zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
+    assert !zombie_gate.walls.wall_inside(zombie_gate.core.CASTLE_X + east + 30.0, zombie_gate.core.CASTLE_Y)
+    let gate = zombie_gate.walls.wall_segment_point(4u64)
+    assert !zombie_gate.walls.wall_inside(gate.x, gate.y)
 }

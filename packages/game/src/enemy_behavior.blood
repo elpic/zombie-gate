@@ -46,38 +46,22 @@ fn enemy_tick(mut this: zombie_gate.enemies.Enemy, mut st: GameState, enemy_inde
                         this.attack.cooldown = zombie_gate.core.Timer.starting(zombie_gate.walls.ATTACK_INTERVAL)
                         let segment = st.wall_segments[segment_index]
                         let wall_damage = this.attack.wall_damage
-                        let segment_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
-                        let wall_x = zombie_gate.core.CASTLE_X + std.f64.cos(segment_angle) * zombie_gate.walls.wall_contact_radius(segment_angle)
-                        let wall_y = zombie_gate.core.CASTLE_Y + std.f64.sin(segment_angle) * zombie_gate.walls.wall_contact_radius(segment_angle)
+                        let wall_point = zombie_gate.walls.wall_segment_point(segment_index)
                         let broke = segment.take_damage(wall_damage)
                         st.wall_segments[segment_index] = segment
                         if broke {
-                            zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.WallBreached { wall_segment: wall_segment, wall_kind: segment.kind.code(), position: zombie_gate.core.Position.at(wall_x, wall_y) })
-                            let gap_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
-                            let gap_radius = zombie_gate.walls.wall_contact_radius(gap_angle) - 6.0
+                            zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.WallBreached { wall_segment: wall_segment, wall_kind: segment.kind.code(), position: wall_point })
                             this.mission = .EnterBreach {
-                                destination: zombie_gate.core.Position.at(
-                                    zombie_gate.core.CASTLE_X + std.f64.cos(gap_angle) * gap_radius,
-                                    zombie_gate.core.CASTLE_Y + std.f64.sin(gap_angle) * gap_radius
-                                ),
+                                destination: zombie_gate.walls.wall_segment_inward_point(segment_index, 12.0),
                                 wall_segment: wall_segment,
                             }
                         } else {
-                            let zombie_angle = std.f64.atan2(this.position.y - zombie_gate.core.CASTLE_Y, this.position.x - zombie_gate.core.CASTLE_X)
-                            let contact_radius = zombie_gate.walls.wall_contact_radius(zombie_angle)
-                            let hit_x = zombie_gate.core.CASTLE_X + std.f64.cos(zombie_angle) * contact_radius
-                            let hit_y = zombie_gate.core.CASTLE_Y + std.f64.sin(zombie_angle) * contact_radius
-                            zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.WallDamaged { wall_segment: wall_segment, wall_kind: segment.kind.code(), damage_tenths: (wall_damage * 10.0).to_i32(), position: zombie_gate.core.Position.at(hit_x, hit_y) })
+                            zombie_gate.game.publish(mut st, zombie_gate.core.DomainEvent.WallDamaged { wall_segment: wall_segment, wall_kind: segment.kind.code(), damage_tenths: (wall_damage * 10.0).to_i32(), position: wall_point })
                         }
                     }
                 } else {
-                    let gap_angle = segment_index.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
-                    let gap_radius = zombie_gate.walls.wall_contact_radius(gap_angle) - 6.0
                     this.mission = .EnterBreach {
-                        destination: zombie_gate.core.Position.at(
-                            zombie_gate.core.CASTLE_X + std.f64.cos(gap_angle) * gap_radius,
-                            zombie_gate.core.CASTLE_Y + std.f64.sin(gap_angle) * gap_radius
-                        ),
+                        destination: zombie_gate.walls.wall_segment_inward_point(segment_index, 12.0),
                         wall_segment: wall_segment,
                     }
                 }
@@ -270,13 +254,8 @@ fn enemy_tick(mut this: zombie_gate.enemies.Enemy, mut st: GameState, enemy_inde
                     this.mission = .AttackingWall { wall_segment: segment_index }
                     this.attack.cooldown = zombie_gate.core.Timer.starting(0.5)
                 } else {
-                    let gap_angle = segment_u.to_f64() * zombie_gate.walls.SEGMENT_ANGLE
-                    let gap_radius = zombie_gate.walls.wall_contact_radius(gap_angle) - 6.0
                     this.mission = .EnterBreach {
-                        destination: zombie_gate.core.Position.at(
-                            zombie_gate.core.CASTLE_X + std.f64.cos(gap_angle) * gap_radius,
-                            zombie_gate.core.CASTLE_Y + std.f64.sin(gap_angle) * gap_radius
-                        ),
+                        destination: zombie_gate.walls.wall_segment_inward_point(segment_u, 12.0),
                         wall_segment: segment_index,
                     }
                 }

@@ -1,9 +1,12 @@
 namespace zombie_gate.walls;
 
-// ── Wall constants ───────────────────────────────────────────────────────────────────────────
+// ── Castle perimeter shape ───────────────────────────────────────────────────────────────────
+// The curtain wall is an irregular 16-vertex convex polygon (roughly a chamfered rectangle with
+// uneven sides), not a circle. Coordinates are relative to the castle centre in sim pixels.
 pub const SEGMENT_COUNT: u64 = 16u64
 
-pub const SEGMENT_ANGLE: f64 = 0.39269908169872414 // 2*pi / 16
+pub const WALL_VERTEX_X: [f64; 16] = [-260.0, -92.0, 78.0, 262.0, 360.0, 376.0, 370.0, 350.0, 255.0, 88.0, -82.0, -258.0, -352.0, -376.0, -368.0, -332.0]
+pub const WALL_VERTEX_Y: [f64; 16] = [-250.0, -256.0, -252.0, -240.0, -150.0, -55.0, 48.0, 148.0, 230.0, 246.0, 252.0, 238.0, 138.0, 42.0, -58.0, -160.0]
 
 pub const KEEP_RADIUS: f64 = 111.0
 
@@ -15,18 +18,80 @@ pub const ATTACK_INTERVAL: f64 = 1.15
 
 pub const KEEP_ATTACK_INTERVAL: f64 =2.6
 
-/// Wall contact radius (zombie centre) at a given angle around the castle: wall face plus protruding gatehouses.
-pub fn wall_contact_radius(angle: f64) -> f64 {
-    let cosine = std.f64.cos(angle * 4.0)
-    let absolute = if cosine < 0.0 { -cosine } else { cosine }
-    let blend = (absolute - zombie_gate.core.GATE_COSINE_MINIMUM) / (1.0 - zombie_gate.core.GATE_COSINE_MINIMUM)
-    let gate_weight = if blend < 0.0 { 0.0 } else if blend > 1.0 { 1.0 } else { blend }
-    zombie_gate.core.WALL_FACE + (zombie_gate.core.GATE_FACE - zombie_gate.core.WALL_FACE) * gate_weight
+/// Gate edges on the irregular perimeter (4 gates, 12 stone stretches).
+pub fn is_gate_segment(segment_index: u64) -> bool {
+    segment_index == 4u64 || segment_index == 7u64 || segment_index == 12u64 || segment_index == 15u64
 }
 
-/// The wall segment index a zombie aims at when marching toward a goal point on the wall.
+fn edge_ray_hit(dx: f64, dy: f64) -> (f64, u64) {
+    let best = 1.0e18
+    let best_index = 0u64
+    let i = 0u64
+    while i < SEGMENT_COUNT {
+        let j = (i + 1u64) % SEGMENT_COUNT
+        let ax = WALL_VERTEX_X[i]
+        let ay = WALL_VERTEX_Y[i]
+        let ex = WALL_VERTEX_X[j] - ax
+        let ey = WALL_VERTEX_Y[j] - ay
+        let denom = ex * dy - dx * ey
+        if denom > 0.000001 || denom < -0.000001 {
+            let t = (ex * ay - ax * ey) / denom
+            let s = (dx * ay - ax * dy) / denom
+            if t > 0.0 && s >= -0.0001 && s <= 1.0001 && t < best {
+                best = t
+                best_index = i
+            }
+        }
+        i += 1u64
+    }
+    (best, best_index)
+}
+
+/// Wall contact radius (zombie centre) along a ray from the castle centre: distance to the polygon edge.
+pub fn wall_contact_radius(angle: f64) -> f64 {
+    let (t, _) = edge_ray_hit(std.f64.cos(angle), std.f64.sin(angle))
+    if t > 1.0e17 { 250.0 } else { t }
+}
+
+/// The wall segment index a zombie aims at from a goal point on/around the wall.
 pub fn wall_segment_index(goal_x: f64, goal_y: f64) -> i32 {
     let angle = std.f64.atan2(goal_y - zombie_gate.core.CASTLE_Y, goal_x - zombie_gate.core.CASTLE_X)
-    let normalized = if angle < 0.0 { angle + 6.283185307179586 } else { angle }
-    (std.f64.round(normalized / SEGMENT_ANGLE).to_u64() % SEGMENT_COUNT).to_i32()
+    let (_, index) = edge_ray_hit(std.f64.cos(angle), std.f64.sin(angle))
+    index.to_i32()
+}
+
+/// Absolute sim position of a wall segment's midpoint (for impacts and wall attacks).
+pub fn wall_segment_point(segment_index: u64) -> zombie_gate.core.Position {
+    let i = segment_index % SEGMENT_COUNT
+    let j = (i + 1u64) % SEGMENT_COUNT
+    zombie_gate.core.Position.at(
+        zombie_gate.core.CASTLE_X + (WALL_VERTEX_X[i] + WALL_VERTEX_X[j]) * 0.5,
+        zombie_gate.core.CASTLE_Y + (WALL_VERTEX_Y[i] + WALL_VERTEX_Y[j]) * 0.5
+    )
+}
+
+/// Point just inside a breached wall segment, toward the keep.
+pub fn wall_segment_inward_point(segment_index: u64, inset: f64) -> zombie_gate.core.Position {
+    let mid = wall_segment_point(segment_index)
+    let dx = mid.x - zombie_gate.core.CASTLE_X
+    let dy = mid.y - zombie_gate.core.CASTLE_Y
+    let d = std.f64.hypot(dx, dy)
+    if d <= inset + 0.001 {
+        return zombie_gate.core.Position.at(zombie_gate.core.CASTLE_X, zombie_gate.core.CASTLE_Y)
+    }
+    let scale = (d - inset) / d
+    zombie_gate.core.Position.at(
+        zombie_gate.core.CASTLE_X + dx * scale,
+        zombie_gate.core.CASTLE_Y + dy * scale
+    )
+}
+
+/// True when the point lies inside the polygonal curtain wall.
+pub fn wall_inside(x: f64, y: f64) -> bool {
+    let dx = x - zombie_gate.core.CASTLE_X
+    let dy = y - zombie_gate.core.CASTLE_Y
+    let r = std.f64.hypot(dx, dy)
+    if r < 0.001 { return true }
+    let angle = std.f64.atan2(dy, dx)
+    r < wall_contact_radius(angle)
 }

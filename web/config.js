@@ -9,6 +9,17 @@ export const GATE_MAX_HP = 1000;
 export const CASTLE = { x: 960, y: 560, rOuter: 273, rInner: 228, rGate: 264, rLight: 285 };
 export const GATE_POS = { x: 960, y: 560 };
 
+// Irregular 16-vertex polygonal curtain wall (relative to castle centre, sim px).
+// Mirrors packages/walls/src/wall_geometry.blood; not a circle.
+export const WALL_SHAPE = [
+  [-260, -250], [-92, -256], [78, -252], [262, -240],
+  [360, -150], [376, -55], [370, 48], [350, 148],
+  [255, 230], [88, 246], [-82, 252], [-258, 238],
+  [-352, 138], [-376, 42], [-368, -58], [-332, -160],
+];
+// Four gates on the irregular perimeter; all other stretches are stone wall.
+export const WALL_GATES = [4, 7, 12, 15];
+
 // Outer ring pads between the roads + inner courtyard pads (same order as the Blood core).
 export const PADS = [
   { x: 1376, y: 712 }, { x: 1091, y: 920 }, { x: 798, y: 907 }, { x: 491, y: 779 },
@@ -48,8 +59,8 @@ export function buildLaneMetrics(pts) {
 
 // Road A: west road to the west gate (448,350). Road B: south-east road to the SE gate.
 export const ROAD_WP = [
-  [[-180, 746], [165, 752], [360, 647], [540, 643], [678, 560]],
-  [[1680, 1295], [1545, 1025], [1335, 950], [1223, 860], [1160, 760]],
+  [[-180, 840], [140, 820], [360, 730], [500, 680], [596, 650]],
+  [[1920, 1320], [1740, 1120], [1540, 950], [1380, 840], [1263, 749]],
 ];
 export const ROADS = ROAD_WP.map((wp) => buildLaneMetrics(chaikin(wp, 3)));
 export const ROAD_TILE = 28.7; // world-texture tile size (sim px) matching the courtyard floor
@@ -164,11 +175,12 @@ export const HOMES = [
 ];
 
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).
-export const CASTLE_TOWERS = Array.from({ length: 8 }, (_, k) => {
-  const a = (22.5 + k * 45) * Math.PI / 180;
-  const x = CASTLE.x + Math.cos(a) * 264;
-  const y = CASTLE.y + Math.sin(a) * 264;
-  return { angle: a, x, y, flameX: x, flameY: y - 69 };
+export const CASTLE_TOWERS = [0, 2, 4, 6, 8, 10, 12, 14].map((vi) => {
+  const [dx, dy] = WALL_SHAPE[vi];
+  const x = CASTLE.x + dx;
+  const y = CASTLE.y + dy;
+  const angle = Math.atan2(dy, dx);
+  return { angle, x, y, flameX: x, flameY: y - 70 };
 });
 
 // Warm braziers / bonfires along the approaches + the wall towers + the keep windows.
