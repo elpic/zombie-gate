@@ -9,31 +9,31 @@ pub const PAD_COUNT: u64 = 12u64
 pub const MAX_EVENTS: u64 = 700u64
 pub const MAX_ENEMIES: u64 = 160u64
 pub const MAX_PROJECTILES: u64 = 200u64
-pub const CASTLE_X: f64 = 640.0
-pub const CASTLE_Y: f64 = 350.0
+pub const CASTLE_X: f64 = 960.0
+pub const CASTLE_Y: f64 = 560.0
 pub const CASTLE_MAX_HEALTH: i32 = 1000
 pub const START_GOLD: i32 = 260
 pub const WAVE_COUNT: i32 = 10
 
 // 8 outer ring pads between the approach roads + 4 inner courtyard pads.
-pub const PAD_X: [f64; 12] = [917.0, 727.0, 532.0, 327.0, 363.0, 539.0, 760.0, 953.0, 548.0, 732.0, 548.0, 732.0]
-pub const PAD_Y: [f64; 12] = [451.0, 590.0, 581.0, 496.0, 249.0, 73.0, 92.0, 204.0, 284.0, 284.0, 416.0, 416.0]
+pub const PAD_X: [f64; 12] = [1376.0, 1091.0, 798.0, 491.0, 545.0, 809.0, 1140.0, 1430.0, 822.0, 1098.0, 822.0, 1098.0]
+pub const PAD_Y: [f64; 12] = [712.0, 920.0, 907.0, 779.0, 409.0, 145.0, 173.0, 341.0, 461.0, 461.0, 659.0, 659.0]
 
 // Free-roaming zombies: spawn around the perimeter and steer to the castle wall.
 // Contact radii (sim px): the curtain wall face, and the gatehouses that protrude at each of the 8 gate directions.
-pub const WALL_FACE: f64 = 178.5
-pub const GATE_FACE: f64 = 188.0
+pub const WALL_FACE: f64 = 267.75
+pub const GATE_FACE: f64 = 282.0
 pub const GATE_COSINE_MINIMUM: f64 = 0.914
-pub const REFERENCE_DISTANCE: f64 = 450.0
-pub const SPAWN_HALF_WIDTH: f64 = 665.0
-pub const SPAWN_HALF_HEIGHT: f64 = 400.0
+pub const REFERENCE_DISTANCE: f64 = 675.0
+pub const SPAWN_HALF_WIDTH: f64 = 998.0
+pub const SPAWN_HALF_HEIGHT: f64 = 600.0
 pub const SEPARATION_RADIUS: f64 = 14.0
 // Steering clearance around raised pad platforms (towers) and walled mausoleum crypts.
 pub const PAD_CLEARANCE: f64 = 26.0
 pub const PAD_AVOIDANCE_RADIUS: f64 = 40.0
 pub const CRYPT_COUNT: u64 = 4u64
-pub const CRYPT_X: [f64; 4] = [1021.0, 929.0, 177.0, 262.0]
-pub const CRYPT_Y: [f64; 4] = [559.0, 117.0, 289.0, 114.0]
+pub const CRYPT_X: [f64; 4] = [1532.0, 1394.0, 266.0, 393.0]
+pub const CRYPT_Y: [f64; 4] = [874.0, 211.0, 469.0, 206.0]
 pub const CRYPT_CLEARANCE: f64 = 44.0
 pub const CRYPT_AVOIDANCE_RADIUS: f64 = 62.0
 

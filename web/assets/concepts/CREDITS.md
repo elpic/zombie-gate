@@ -15,6 +15,9 @@ All images are 1536×1024 PNG. See `web/concepts.html` for the gallery.
 | `castle_side.png` | Same castle, 3/4 side elevation rotated ~90° |
 | `castle_back.png` | Same castle, rear 3/4 elevation rotated ~180° |
 | `castle_cutaway.png` | Architectural cutaway showing habitable interiors and tiny people for scale |
+| `castle_courtyard_homes.png` | Expanded curtain wall with three thatched cottages inside the bailey |
+| `castle_keep_detail.png` | Close study of the enlarged tiered keep and its human-scale oak door |
+| `castle_gatehouse_detail.png` | Close study of the timber main gatehouse, flanking towers and torches |
 | `home_front.png` | Hero 3/4 front of the timber-framed thatched cottage |
 | `home_side.png` | Same cottage, 3/4 side elevation |
 | `home_back.png` | Same cottage, rear 3/4 elevation |

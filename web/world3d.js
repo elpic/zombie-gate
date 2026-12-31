@@ -6,9 +6,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES, HOMES } from './config.js?v=4';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES, HOMES } from './config.js?v=5';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
+export const MAP_SCALE = 1.5;                // extended valley & castle scale relative to the original map
 export const wx = (x) => (x - CASTLE.x) * S;
 export const wz = (y) => (y - CASTLE.y) * S;
 export const yawForAngle = (a) => Math.PI / 2 - a; // sim dir (cos a, sin a) -> +Z forward
@@ -621,7 +622,7 @@ export function buildTerrain(mats) {
   const root = new THREE.Group();
   const rng = mulberry32(20261229);
 
-  const ground = mesh(new THREE.PlaneGeometry(560, 400), mats.ground, 0, 0, 0, false, true);
+  const ground = mesh(new THREE.PlaneGeometry(560 * MAP_SCALE, 400 * MAP_SCALE), mats.ground, 0, 0, 0, false, true);
   ground.rotation.x = -Math.PI / 2;
   root.add(ground);
 
@@ -632,8 +633,8 @@ export function buildTerrain(mats) {
     root.add(m);
     return m;
   };
-  ring(238 * S, 0.018, mats.clearingDirt);
-  ring(212 * S, 0.03, mats.clearingCobble);
+  ring(238 * MAP_SCALE * S, 0.018, mats.clearingDirt);
+  ring(212 * MAP_SCALE * S, 0.03, mats.clearingCobble);
 
   // two complete cobbled roads entering from outside the valley into the castle gates
   for (const road of ROADS) {
@@ -666,19 +667,19 @@ export function buildTerrain(mats) {
   const props = [];
   const occupied = [];
   const okSpot = (x, y, laneMin, padMin, spacing) => {
-    if (x < 24 || x > 1256 || y < 26 || y > 632) return false;
+    if (x < 36 || x > 1884 || y < 39 || y > 1052) return false;
     if (simDistToRoads(x, y) < laneMin) return false;
     if (simDistToPads(x, y) < padMin) return false;
-    if (simDistToCastle(x, y) < 244) return false;
-    if (simDistToCamp(x, y) < 50) return false;
-    if (simDistToBraziers(x, y) < 32) return false;
+    if (simDistToCastle(x, y) < 244 * MAP_SCALE) return false;
+    if (simDistToCamp(x, y) < 52) return false;
+    if (simDistToBraziers(x, y) < 34) return false;
     if (simDistToHomes(x, y) < 68) return false;
     for (const o of occupied) if (Math.hypot(o[0] - x, o[1] - y) < spacing) return false;
     return true;
   };
   const place = (laneMin, padMin, spacing) => {
-    for (let a = 0; a < 200; a++) {
-      const x = 28 + rng() * 1224, y = 30 + rng() * 600;
+    for (let a = 0; a < 280; a++) {
+      const x = 42 + rng() * 1836, y = 45 + rng() * 1005;
       if (!okSpot(x, y, laneMin, padMin, spacing)) continue;
       occupied.push([x, y]);
       return [x, y];
@@ -687,7 +688,7 @@ export function buildTerrain(mats) {
   };
 
   // rocks & dark clumps
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 105; i++) {
     const p = place(42, 50, 22);
     if (!p) continue;
     const r = makeRock(rng() < 0.5 ? mats.stoneDark : mats.stone, rng);
@@ -695,7 +696,7 @@ export function buildTerrain(mats) {
     root.add(r);
   }
   // dead trees framing the valley
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 72; i++) {
     const p = place(56, 58, 32);
     if (!p) continue;
     const t = makeDeadTree(mats.bark, 15 + rng() * 13, rng);
@@ -720,7 +721,7 @@ export function buildTerrain(mats) {
   }
   // graveyard headstones (varied weathered styles scattered between the roads)
   const tombStyles = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5, 6, 7, 7];
-  for (let i = 0; i < 94; i++) {
+  for (let i = 0; i < 140; i++) {
     const p = place(44, 52, 18);
     if (!p) continue;
     const style = tombStyles[Math.floor(rng() * tombStyles.length)];
@@ -729,7 +730,7 @@ export function buildTerrain(mats) {
     root.add(t);
   }
   // a few stray iron fence runs and broken carts
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const p = place(50, 62, 28);
     if (!p) continue;
     const fr = makeFenceRun(mats, 4.2 + rng() * 3.2, rng);
@@ -737,7 +738,7 @@ export function buildTerrain(mats) {
     fr.rotation.y = rng() * 6;
     root.add(fr);
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     const p = place(54, 66, 34);
     if (!p) continue;
     const cart = makeCart(mats, rng);
@@ -746,14 +747,14 @@ export function buildTerrain(mats) {
     root.add(cart);
   }
   // crates and barrels
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 14; i++) {
     const p = place(46, 56, 30);
     if (!p) continue;
     const c = makeCrate(mats, rng);
     c.position.set(wx(p[0]), 0, wz(p[1]));
     root.add(c);
   }
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 14; i++) {
     const p = place(46, 56, 28);
     if (!p) continue;
     const b = makeBarrel(mats);
@@ -761,7 +762,7 @@ export function buildTerrain(mats) {
     root.add(b);
   }
   // glowing mushrooms
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 33; i++) {
     const p = place(40, 50, 24);
     if (!p) continue;
     const m = makeMushrooms(mats, rng);
@@ -771,10 +772,10 @@ export function buildTerrain(mats) {
   // low scrub / dead brush tufts (cheap cones)
   const scrubMat = mats.grunge(0x3d3a2a);
   const scrubGeo = new THREE.ConeGeometry(0.55, 1.1, 5);
-  for (let i = 0; i < 170; i++) {
-    const x = 20 + rng() * 1240, y = 24 + rng() * 620;
-    if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 236 || simDistToPads(x, y) < 48) continue;
-    if (simDistToCamp(x, y) < 42 || simDistToBraziers(x, y) < 26 || simDistToHomes(x, y) < 62) continue;
+  for (let i = 0; i < 255; i++) {
+    const x = 30 + rng() * 1860, y = 36 + rng() * 1020;
+    if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 236 * MAP_SCALE || simDistToPads(x, y) < 48) continue;
+    if (simDistToCamp(x, y) < 46 || simDistToBraziers(x, y) < 28 || simDistToHomes(x, y) < 62) continue;
     const s = mesh(scrubGeo, scrubMat, wx(x), 0.5, wz(y), false, false);
     s.scale.set(0.7 + rng() * 0.9, 0.6 + rng() * 1.1, 0.7 + rng() * 0.9);
     s.rotation.y = rng() * 3;
@@ -1145,6 +1146,7 @@ function makeCaveSite(mats, cave, rng, rockMat) {
   g.rotation.y = cave.rot || 0;
   const W = cave.width, H = cave.height, D = cave.depth;
   const halfW = W * 0.5;
+  const RS = Math.sqrt(W / 18.0);
   const dirtMat = mats.solid(0x2c2721, { roughness: 1.0 });
   const blackMat = new THREE.MeshBasicMaterial({ color: 0x010203, fog: false });
   const caveWallMat = mats.solid(0x121418, { roughness: 0.98 });
@@ -1222,7 +1224,7 @@ function makeCaveSite(mats, cave, rng, rockMat) {
     const ry = H * 0.88;
     const bx = Math.cos(a) * rx;
     const by = Math.sin(a) * ry + 0.7;
-    const r = 1.35 + Math.sin(a) * 0.8 + rng() * 0.6;
+    const r = (1.35 + Math.sin(a) * 0.8 + rng() * 0.6) * RS;
     const rock = rockAt(r, bx, by, 0.5 + rng() * 0.9, 100 + i * 7);
     rock.scale.set(1.05 + rng() * 0.35, 0.92 + rng() * 0.42, 0.85 + rng() * 0.35);
     rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
@@ -1230,7 +1232,7 @@ function makeCaveSite(mats, cave, rng, rockMat) {
   }
   // rock brow overhanging the top lip of the mouth
   for (let i = -1; i <= 1; i++) {
-    const r = 1.9 + rng() * 0.9;
+    const r = (1.9 + rng() * 0.9) * RS;
     const brow = rockAt(r, i * (halfW * 0.52) + (rng() - 0.5) * 1.5, H + 1.35 + rng() * 0.6, 0.75 + rng() * 0.7, 300 + i * 13);
     brow.scale.set(1.4 + rng() * 0.35, 0.68 + rng() * 0.22, 1.25 + rng() * 0.35);
     brow.rotation.set(rng() * 1.1, rng() * 2, rng() * 0.4);
@@ -1242,7 +1244,7 @@ function makeCaveSite(mats, cave, rng, rockMat) {
     const bx = side * (halfW + 2.6 + rng() * 4.0);
     const by = 1.2 + rng() * H * 0.95;
     const bz = -0.4 - rng() * Math.min(D * 0.45, 4.0);
-    const r = 1.7 + rng() * 1.8;
+    const r = (1.7 + rng() * 1.8) * RS;
     const rock = rockAt(r, bx, by, bz, 500 + i * 11);
     rock.scale.set(1.1 + rng() * 0.45, 0.88 + rng() * 0.4, 0.95 + rng() * 0.4);
     rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
@@ -1292,7 +1294,7 @@ function makeCaveSite(mats, cave, rng, rockMat) {
 
   for (let i = 0; i < 10; i++) {
     const side = rng() < 0.5 ? -1 : 1;
-    const r = 0.35 + rng() * 0.65;
+    const r = (0.35 + rng() * 0.65) * RS;
     const rb = rockAt(r, side * (halfW - 0.3 + rng() * 2.8), r * 0.5, 2.2 + rng() * 4.2, 800 + i * 5);
     rb.rotation.set(rng() * 3, rng() * 3, rng() * 3);
     g.add(rb);
@@ -1333,7 +1335,7 @@ export function buildMountains(mats, seed) {
     // spurs rising immediately behind the north caves so the mouths sit in the cliffs
     { x: -52, z: -127, w: 58, d: 45, h: 48 },
     { x: 64, z: -128, w: 54, d: 44, h: 46 },
-  ];
+  ].map((r) => ({ x: r.x * MAP_SCALE, z: r.z * MAP_SCALE, w: r.w * MAP_SCALE, d: r.d * MAP_SCALE, h: r.h * MAP_SCALE }));
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i];
     const openings = CAVES.map((c) => ({
@@ -1345,11 +1347,11 @@ export function buildMountains(mats, seed) {
   }
   // talus boulders grounding the northern range
   const boulderMats = [mats.stoneDark, mats.stone];
-  for (let i = 0; i < 38; i++) {
-    const x = -168 + rng() * 336;
-    const z = -104 - rng() * 22;
+  for (let i = 0; i < 58; i++) {
+    const x = (-168 + rng() * 336) * MAP_SCALE;
+    const z = (-104 - rng() * 22) * MAP_SCALE;
     if (CAVES.some((c) => Math.hypot(x - c.x, z - c.z) < c.width * 1.05)) continue;
-    const r = 1.2 + rng() * 2.5;
+    const r = (1.2 + rng() * 2.5) * MAP_SCALE;
     const b = mesh(new THREE.DodecahedronGeometry(r, 0), boulderMats[i % 2], x, r * 0.42, z, false, true);
     b.scale.set(1.1 + rng() * 0.5, 0.72 + rng() * 0.4, 1.0 + rng() * 0.5);
     b.rotation.set(rng() * 3, rng() * 3, rng() * 3);
@@ -1390,7 +1392,9 @@ function addWindow(parent, mats, x, y, z, ry, w, h, mode = 'warm', style = 'rect
 // ── Destructible perimeter: 8 timber gates (even segments) + 8 stone-block walls (odd) ───────
 const WALL_SEG_N = 16;
 const WALL_SEG_ARC = Math.PI * 2 / WALL_SEG_N;
-const WALL_R = 180 * S;   // 45
+const CASTLE_SCALE = 1.5;
+const KEEP_SCALE = 1.5;
+const WALL_R = 180 * S * CASTLE_SCALE;
 
 function addGateFrame(g, mats, state) {
   const pier = new THREE.BoxGeometry(2.5, 8.5, 4.6);
@@ -1665,6 +1669,7 @@ function buildWallSegment(mats, segIdx, kind) {
   const seg = new THREE.Group();
   seg.position.set(Math.cos(a0) * WALL_R, 0, Math.sin(a0) * WALL_R);
   seg.rotation.y = Math.PI / 2 - a0;
+  seg.scale.setScalar(CASTLE_SCALE);
   const states = [];
   for (let st = 0; st < 4; st++) {
     const raw = new THREE.Group();
@@ -1687,7 +1692,7 @@ function buildWallSegment(mats, segIdx, kind) {
 export function buildCastle(mats) {
   const g = new THREE.Group();
   const fires = [];
-  const R = 180 * S;           // 45
+  const R = 180 * S * CASTLE_SCALE; // 67.5
   const wallH = 10.5;
   const wallT = 2.4;
 
@@ -1711,6 +1716,7 @@ export function buildCastle(mats) {
     const X = wx(tw.x), Z = wz(tw.y);
     const tg = new THREE.Group();
     tg.position.set(X, 0, Z);
+    tg.scale.setScalar(CASTLE_SCALE);
     tg.add(mesh(new THREE.CylinderGeometry(5.0, 5.7, 4.0, 14), mats.stoneDark, 0, 2.0, 0));
     tg.add(mesh(new THREE.CylinderGeometry(4.7, 5.0, wallH + 9, 14), mats.stoneTower, 0, 2 + (wallH + 9) / 2, 0));
     // corbelled top
@@ -1738,15 +1744,15 @@ export function buildCastle(mats) {
     tg.add(mesh(new THREE.CylinderGeometry(1.0, 0.7, 1.0, 10), mats.iron, bx, 12.4, bz));
     tg.add(mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.2, 10), mats.dark, bx, 12.92, bz, false));
     g.add(tg);
-    const fx = X + bx, fz = Z + bz;
-    fires.push({ x: fx, y: 13.6, z: fz, kind: 'castle', size: 0.95, lightY: 13.8, radius: 30, intensity: 95, color: 0xffa64a });
+    const fx = X + bx * CASTLE_SCALE, fz = Z + bz * CASTLE_SCALE;
+    fires.push({ x: fx, y: 13.6 * CASTLE_SCALE, z: fz, kind: 'castle', size: 0.95 * CASTLE_SCALE, lightY: 13.8 * CASTLE_SCALE, radius: 30 * CASTLE_SCALE, intensity: 95, color: 0xffa64a });
   }
 
   // brazier fires on the eight gatehouse roofs (the gatehouses themselves live in the wall segments)
   for (let k = 0; k < 8; k++) {
     const a = k * Math.PI / 4;
-    const gxw = Math.cos(a) * (R + 0.6), gzw = Math.sin(a) * (R + 0.6);
-    fires.push({ x: gxw, y: 13.5, z: gzw, kind: 'flame', size: 0.9, lightY: 13.5, radius: 20, intensity: 0, color: 0xffa64a });
+    const gxw = Math.cos(a) * (R + 0.6 * CASTLE_SCALE), gzw = Math.sin(a) * (R + 0.6 * CASTLE_SCALE);
+    fires.push({ x: gxw, y: 13.5 * CASTLE_SCALE, z: gzw, kind: 'flame', size: 0.9 * CASTLE_SCALE, lightY: 13.5 * CASTLE_SCALE, radius: 20 * CASTLE_SCALE, intensity: 0, color: 0xffa64a });
   }
 
   // keep: massive tiered central donjon
@@ -1802,8 +1808,9 @@ export function buildCastle(mats) {
     keep.add(b);
     keep.add(mesh(new THREE.BoxGeometry(3.6, 0.25, 0.3), mats.metalDark, sx, 23.3, 7.7, false));
   }
+  keep.scale.setScalar(KEEP_SCALE);
   g.add(keep);
-  fires.push({ x: 0, y: 23.5, z: 2.5, kind: 'keep', size: 0.0, lightY: 22.0, radius: 42, intensity: 70, color: 0xffa050 });
+  fires.push({ x: 0, y: 23.5 * KEEP_SCALE, z: 2.5 * KEEP_SCALE, kind: 'keep', size: 0.0, lightY: 22.0 * KEEP_SCALE, radius: 42 * KEEP_SCALE, intensity: 70, color: 0xffa050 });
 
   return { group: g, fires, wallRoot, wallSegs };
 }
@@ -2617,6 +2624,26 @@ function updateCivilianModel(m, c, time) {
     const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
     m.visual.position.y = -drop;
     m.visual.rotation.set(0.045 + s2 * 0.02, 0, sw * 0.03);
+  } else if (c.state === 7) {
+    // idle life: strolling to a chore spot or standing about at home
+    if (m.moving) {
+      const ph = c.distanceWalked * 0.22 + m.seedPhase * 0.3;
+      m.phase = ph;
+      W.uWalkPhase.value = ph;
+      W.uWalkAmp.value = 0.92;
+      m.mat.color.copy(m.baseColor);
+      const sw = Math.sin(ph), s2 = Math.sin(ph * 2 + 0.7);
+      const drop = m.legLenWorld * (1 - Math.cos(P.stride * Math.abs(sw))) * 0.94;
+      m.visual.position.y = -drop;
+      m.visual.rotation.set(0.04 + s2 * 0.02, 0, sw * 0.03);
+    } else {
+      W.uWalkPhase.value = 0.0;
+      m.phase = 0.0;
+      m.mat.color.copy(m.baseColor);
+      m.visual.position.y = 0;
+      const scan = Math.sin(time * 0.65 + m.seedPhase) * 0.28;
+      m.visual.rotation.set(Math.sin(time * 0.8 + m.seedPhase) * 0.012, scan, Math.sin(time * 0.7 + m.seedPhase) * 0.014);
+    }
   } else if (c.state === 6) {
     // dead body waiting to rise: lying still, drained of colour
     W.uWalkPhase.value = 0.0;
@@ -2995,8 +3022,8 @@ export class World3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05070b);
-    this.scene.fog = new THREE.FogExp2(0x0a0e15, 0.0025);
-    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 1, 900);
+    this.scene.fog = new THREE.FogExp2(0x0a0e15, 0.0025 / MAP_SCALE);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 1, 1600);
     this.baseCamPos = new THREE.Vector3(0, 250, 200);
     this.camTarget = new THREE.Vector3(0, 5, 7);
     this.camElev = THREE.MathUtils.degToRad(52);
@@ -3049,13 +3076,13 @@ export class World3D {
     const amb = new THREE.AmbientLight(0x46506e, 1.5);
     this.scene.add(amb);
     const moon = new THREE.DirectionalLight(0xc2cdee, 11.5);
-    moon.position.set(-70, 120, -55);
-    moon.target.position.set(0, 0, 5);
+    moon.position.set(-70 * MAP_SCALE, 120 * MAP_SCALE, -55 * MAP_SCALE);
+    moon.target.position.set(0, 0, 5 * MAP_SCALE);
     moon.castShadow = true;
     moon.shadow.mapSize.set(1024, 1024);
-    moon.shadow.camera.left = -115; moon.shadow.camera.right = 115;
-    moon.shadow.camera.top = 100; moon.shadow.camera.bottom = -100;
-    moon.shadow.camera.near = 20; moon.shadow.camera.far = 320;
+    moon.shadow.camera.left = -115 * MAP_SCALE; moon.shadow.camera.right = 115 * MAP_SCALE;
+    moon.shadow.camera.top = 100 * MAP_SCALE; moon.shadow.camera.bottom = -100 * MAP_SCALE;
+    moon.shadow.camera.near = 30; moon.shadow.camera.far = 320 * MAP_SCALE;
     moon.shadow.bias = -0.0008;
     moon.shadow.normalBias = 0.06;
     this.scene.add(moon, moon.target);
@@ -3191,7 +3218,7 @@ export class World3D {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     // frame the map (width 320, depth ~185) with a little margin; zoom is applied in update()
-    const vSpan = Math.max(206, 342 / aspect);
+    const vSpan = Math.max(206 * MAP_SCALE, 342 * MAP_SCALE / aspect);
     const D = vSpan / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     this.baseDistance = D;
     this.camElev = THREE.MathUtils.degToRad(52);
@@ -3230,12 +3257,12 @@ export class World3D {
   }
   clampPan() {
     const aspect = this.w / Math.max(1, this.h);
-    const vSpan = Math.max(206, 342 / aspect);
+    const vSpan = Math.max(206 * MAP_SCALE, 342 * MAP_SCALE / aspect);
     const z = Math.max(0.3, this.zoomTarget);
     const halfX = (vSpan * z * aspect) * 0.5;
     const halfZ = (vSpan * z * 0.5) / Math.sin(this.camElev || 0.9076);
-    const maxX = Math.max(0, 160 - halfX + 10);
-    const maxZ = Math.max(0, 92 - halfZ + 8);
+    const maxX = Math.max(0, 160 * MAP_SCALE - halfX + 10);
+    const maxZ = Math.max(0, 92 * MAP_SCALE - halfZ + 8);
     this.panTarget.x = Math.max(-maxX, Math.min(maxX, this.panTarget.x));
     this.panTarget.y = Math.max(-maxZ, Math.min(maxZ, this.panTarget.y));
   }
@@ -3252,8 +3279,8 @@ export class World3D {
     this.camera.lookAt(tx + (Math.random() - 0.5) * sh * 0.2, this.camTarget.y, tz);
     if (this.moon) {
       // keep the moon's shadow frustum centred on the viewed part of the map
-      this.moon.position.set(-70 + this.pan.x, 120, -55 + this.pan.y);
-      this.moon.target.position.set(this.pan.x, 0, 5 + this.pan.y);
+      this.moon.position.set(-70 * MAP_SCALE + this.pan.x, 120 * MAP_SCALE, -55 * MAP_SCALE + this.pan.y);
+      this.moon.target.position.set(this.pan.x, 0, 5 * MAP_SCALE + this.pan.y);
       this.moon.target.updateMatrixWorld();
     }
   }
@@ -3875,7 +3902,7 @@ export class World3D {
         this.keepSmokeTimer += dt;
         if (this.keepSmokeTimer > 0.16) {
           this.keepSmokeTimer = 0;
-          this.spawnSmoke((Math.random() - 0.5) * 1.2, 48 + Math.random() * 2, 0.5 + (Math.random() - 0.5) * 1.2, 1, {
+          this.spawnSmoke((Math.random() - 0.5) * 1.8, 48 * KEEP_SCALE + Math.random() * 3, 0.5 * KEEP_SCALE + (Math.random() - 0.5) * 1.8, 1, {
             size: 3.0, sizeEnd: 12, life: 4.2, alpha: 0.22, vy: 2.2, vx: 0.8, speed: 0.5,
           });
         }
@@ -3975,7 +4002,7 @@ export class World3D {
     this.applyCamera(this.shake * 1.1);
     // Keep atmospheric haze constant on screen: camera distance scales with zoom, so density
     // scales inversely or zooming out darkens the whole valley into the fog colour.
-    if (this.scene.fog) this.scene.fog.density = 0.0025 / Math.max(0.34, this.zoom);
+    if (this.scene.fog) this.scene.fog.density = (0.0025 / MAP_SCALE) / Math.max(0.34, this.zoom);
     if (this.flameMat) this.flameMat.uniforms.uTime.value = time;
   }
 
@@ -4035,7 +4062,7 @@ export class World3D {
     // warm lantern glow spilling out of the cave mouths
     for (const cave of CAVES) {
       const rot = cave.rot || 0;
-      const l = new THREE.PointLight(0xffa24a, 270, 30, 1.8);
+      const l = new THREE.PointLight(0xffa24a, 360, 44, 1.8);
       l.position.set(cave.x + Math.sin(rot) * 3.4, 5.6, cave.z + Math.cos(rot) * 3.4);
       this.mountains.add(l);
     }

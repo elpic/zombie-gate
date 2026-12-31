@@ -94,6 +94,14 @@ seconds** before looking for another awake villager within ~130 px (lurching at 
 chasing live prey). When no one is within reach they press on to the castle, because there may be
 people inside — and there they hack at the wall segment they reach rather than dying on it.
 
+The valley map is **1920×1120** sim px (480×280 world units), with the castle centre at
+`(960, 560)`: the curtain wall radius, eight wall towers and central keep are all scaled **1.5×**
+so the stronghold dominates the surrounding human-scale (6-unit-tall) cottages; the central keep
+footprint matches the 111 px keep collision radius, and its great oak door is ~8.6 world units tall.
+The keep's `KEEP_SCALE` and wall segments' `CASTLE_SCALE` live in `web/world3d.js`, mirrored by
+`CASTLE_X/Y`, `WALL_FACE`/`GATE_FACE`, `KEEP_RADIUS`, pad/crypt/spawn tables and guard radii in the
+Blood packages.
+
 ### Villagers & campfire
 
 All twelve villagers gather organically around the **south-west campfire** (the other three outer
@@ -101,10 +109,16 @@ braziers are just watch-fires): four sit close to the flames with knees up, a co
 singles stand chatting, a **lookout** stands apart on one side scanning the dark, and one lies
 **asleep** stretched out by the embers (`z z` above him).
 
-- **Timber-framed village homes.** Three plaster-and-timber cottages sit around the camp: steep
+- **Idle life.** Even with no zombies, awake villagers stroll from their seats to nearby chore spots,
+  stand about for a few seconds, then wander home; guards pace short arcs along the courtyard
+  around their posts. Only the sleeper stays in place (and crowd separation moves neighbours
+  around the sleeper instead of nudging him). Walking uses a dedicated `Strolling` state (snapshot
+  code 7) so the renderer stands/walks instead of dragging a seated pose across the ground.
+- **Timber-framed village homes.** Six plaster-and-timber cottages: three **inside** the expanded
+  curtain-wall bailey facing the courtyard, and three in the hamlet around the camp. Steep
   6.8–7.2-unit thatched roofs (one slate), rough stone plinths, exposed dark oak frame, leaded
   windows glowing warm, and 7.2-unit-tall plank doors — properly scaled so the 6-unit villagers
-  could walk inside. Benches, barrels, crates, firewood and door lanterns make the hamlet lived-in.
+  could walk inside. Benches, barrels, crates, firewood and door lanterns make them lived-in.
 - **The undead go for the sleeper first.** While someone sleeps, every zombie shuffles toward them;
   the sleeper sleeps right through it and is bitten where he lies.
 - When a zombie comes near, the lookout spots it from 95 px and shouts; the whole awake camp
@@ -307,9 +321,10 @@ these symbol references to build the dependency graph, so targeted test runs are
 The 12 gameplay texture layers were enhanced from the original 256px procedural maps to 1024px with
 fal.ai `alibaba/qwen-image-3.5/edit` (image-consistency edits using each original layer as the
 reference), with matching normals rebuilt by `tools/fal_texture_maps.py`. See
-`web/assets/tex/CREDITS.md`. The castle and village cottage multi-view turnarounds live in
-`web/assets/concepts/` and are viewable at `/concepts.html`; the in-game cottages around the camp
-use the same human-scale proportions (7.2-unit doors, 10-unit ceilings, steep thatch roofs).
+`web/assets/tex/CREDITS.md`. The castle and village cottage multi-view turnarounds (11 studies: front/side/back/cutaway plus
+expanded-bailey, keep and gatehouse close-ups) live in `web/assets/concepts/` and are viewable at
+`/concepts.html`; the in-game cottages inside and outside the walls use the same human-scale
+proportions (7.2-unit doors, 10-unit ceilings, steep thatch roofs).
 Character models live in `web/assets/models/` and are CC0 (see `web/assets/models/CREDITS.md`).
 
 ## Tests

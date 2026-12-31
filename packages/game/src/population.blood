@@ -54,8 +54,8 @@ pub fn spawn_turned_walker(mut st: GameState, x: f64, y: f64, variant: i32) -> u
 
 // Camp villagers gather around the south-west campfire (mirrors CIVILIAN_CAMP in web/config.js).
 const FIRE_COUNT: u64 = 1u64
-const FIRE_X: [f64; 1] = [236.0]
-const FIRE_Y: [f64; 1] = [556.0]
+const FIRE_X: [f64; 1] = [354.0]
+const FIRE_Y: [f64; 1] = [869.0]
 const CAMP_SIZE: u64 = 12u64
 // Organic camp layout: four sitting close to the fire, pairs and singles standing back, lookout on one side,
 // the sleeper stretched out on the other. Facing: -1 = fire, -2 = outward, >=0 = face that slot.
@@ -70,7 +70,7 @@ const SLEEP_SLOT: u64 = 5u64
 
 // Castle guards are posted inside the courtyard, evenly spaced around the keep (N/E/S/W by slot).
 const GUARD_COUNT: u64 = 4u64
-const GUARD_POST_RADIUS: f64 = 124.0
+const GUARD_POST_RADIUS: f64 = 186.0
 const GUARD_WEAPON: [zombie_gate.civilians.Weapon; 4] = [.Spear, .Staff, .Spear, .Club]
 const GUARD_VARIANT: i32 = 2 // medieval guard model
 
@@ -226,10 +226,20 @@ fn relax_civilian_crowding(mut st: GameState) {
                         let nx = if d > 0.001 { dx / d } else { std.f64.cos(fallback) }
                         let ny = if d > 0.001 { dy / d } else { std.f64.sin(fallback) }
                         let push = (sep - d) * 0.5
-                        a.position.x += nx * push
-                        a.position.y += ny * push
-                        b.position.x -= nx * push
-                        b.position.y -= ny * push
+                        let a_sleeping = a.role == zombie_gate.civilians.CivilianRole.Sleeper
+                        let b_sleeping = b.role == zombie_gate.civilians.CivilianRole.Sleeper
+                        if a_sleeping && !b_sleeping {
+                            b.position.x -= nx * push * 2.0
+                            b.position.y -= ny * push * 2.0
+                        } else if b_sleeping && !a_sleeping {
+                            a.position.x += nx * push * 2.0
+                            a.position.y += ny * push * 2.0
+                        } else {
+                            a.position.x += nx * push
+                            a.position.y += ny * push
+                            b.position.x -= nx * push
+                            b.position.y -= ny * push
+                        }
                         st.civilians[j] = b
                     }
                 }
@@ -247,14 +257,14 @@ fn relax_civilian_crowding(mut st: GameState) {
             if person.role == zombie_gate.civilians.CivilianRole.CastleGuard {
                 person = person.guard_clamp()
             } else {
-                person.position.x = zombie_gate.core.clamp_f64(person.position.x, 30.0, 1250.0)
-                person.position.y = zombie_gate.core.clamp_f64(person.position.y, 30.0, 690.0)
+                person.position.x = zombie_gate.core.clamp_f64(person.position.x, 45.0, 1875.0)
+                person.position.y = zombie_gate.core.clamp_f64(person.position.y, 45.0, 1075.0)
                 let cdx = person.position.x - zombie_gate.core.CASTLE_X
                 let cdy = person.position.y - zombie_gate.core.CASTLE_Y
                 let cd = std.f64.hypot(cdx, cdy)
-                if cd > 0.001 && cd < 222.0 {
-                    person.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 222.0
-                    person.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 222.0
+                if cd > 0.001 && cd < 333.0 {
+                    person.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
+                    person.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
                 }
             }
             st.civilians[k] = person

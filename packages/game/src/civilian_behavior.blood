@@ -163,10 +163,122 @@ fn strike_nearest_enemy(mut this: zombie_gate.civilians.Civilian, mut st: GameSt
     this
 }
 
+const WANDER_SPEED: f64 = 34.0
+
+fn wander_seed(person: zombie_gate.civilians.Civilian) -> f64 {
+    person.id.to_f64() * 1.731 + person.slot.to_f64() * 0.917 + person.home.to_f64() * 2.113
+}
+
+fn idle_rest_seconds(person: zombie_gate.civilians.Civilian) -> f64 {
+    4.0 + (std.f64.sin(wander_seed(person) * 1.37) * 0.5 + 0.5) * 5.0
+}
+
+fn clamp_stroller(mut this: zombie_gate.civilians.Civilian, patrolling: bool) -> zombie_gate.civilians.Civilian {
+    if patrolling {
+        return this.guard_clamp()
+    }
+    this.position.x = zombie_gate.core.clamp_f64(this.position.x, 45.0, 1875.0)
+    this.position.y = zombie_gate.core.clamp_f64(this.position.y, 45.0, 1075.0)
+    let cdx = this.position.x - zombie_gate.core.CASTLE_X
+    let cdy = this.position.y - zombie_gate.core.CASTLE_Y
+    let cd = std.f64.hypot(cdx, cdy)
+    if cd > 0.001 && cd < 333.0 {
+        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
+        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
+    }
+    this
+}
+
+fn pick_wander_target(person: zombie_gate.civilians.Civilian, patrolling: bool, leg: i32) -> zombie_gate.core.Position {
+    let seed = wander_seed(person) + leg.to_f64() * 2.399963
+    if patrolling {
+        // pace along the courtyard in a short arc around the guard post
+        let hdx = person.home_position.x - zombie_gate.core.CASTLE_X
+        let hdy = person.home_position.y - zombie_gate.core.CASTLE_Y
+        let hl = std.f64.hypot(hdx, hdy)
+        let tx = if hl > 0.001 { -hdy / hl } else { 1.0 }
+        let ty = if hl > 0.001 { hdx / hl } else { 0.0 }
+        let side = if std.f64.sin(seed * 1.91) >= 0.0 { 1.0 } else { -1.0 }
+        let dist = 30.0 + (std.f64.sin(seed * 0.73) * 0.5 + 0.5) * 52.0
+        return zombie_gate.core.Position.at(
+            person.home_position.x + tx * side * dist,
+            person.home_position.y + ty * side * dist
+        )
+    }
+    // campers drift out from their seat to a nearby chore spot around the fire, never far away
+    let angle = seed * 2.399963
+    let radius = 24.0 + (std.f64.sin(seed * 1.23) * 0.5 + 0.5) * 55.0
+    return zombie_gate.core.Position.at(
+        person.home_position.x + std.f64.cos(angle) * radius,
+        person.home_position.y + std.f64.sin(angle) * radius * 0.78
+    )
+}
+
+/// Idle life: people rest at their seat, walk out to a chore spot, stand/work there, then walk back.
+fn idle_stroll(mut this: zombie_gate.civilians.Civilian, mut st: GameState, delta: f64, patrolling: bool) -> zombie_gate.civilians.Civilian {
+    if this.role == zombie_gate.civilians.CivilianRole.Sleeper {
+        this.activity = zombie_gate.civilians.Activity.AtEase
+        this.facing.radians = this.idle_angle()
+        return this
+    }
+    match this.activity {
+        .Strolling => {
+            if this.wander_phase == 1 {
+                if this.move_towards(this.wander_target.x, this.wander_target.y, WANDER_SPEED, delta) {
+                    this.wander_phase = 2
+                    let dwell = 1.8 + (std.f64.sin(wander_seed(this) * 0.57 + 1.1) * 0.5 + 0.5) * 3.4
+                    this.wander_timer = zombie_gate.core.Timer.starting(dwell)
+                    this.facing.radians = this.idle_angle()
+                }
+                this = clamp_stroller(mut this, patrolling)
+            } else if this.wander_phase == 2 {
+                if this.wander_timer.tick(delta) {
+                    this.wander_target = this.home_position
+                    this.wander_phase = 3
+                } else {
+                    let wobble = std.f64.sin(st.elapsed_ms.to_f64() * 0.0017 + wander_seed(this)) * 0.20
+                    this.facing.radians = this.idle_angle() + wobble
+                }
+            } else {
+                if this.move_towards(this.home_position.x, this.home_position.y, WANDER_SPEED, delta) {
+                    this.position.x = this.home_position.x
+                    this.position.y = this.home_position.y
+                    this.activity = zombie_gate.civilians.Activity.AtEase
+                    this.wander_phase = 0
+                    this.wander_target = this.home_position
+                    this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
+                    this.facing.radians = this.idle_angle()
+                }
+                this = clamp_stroller(mut this, patrolling)
+            }
+        },
+        .AtEase => {
+            if this.wander_timer.tick(delta) {
+                this.activity = zombie_gate.civilians.Activity.Strolling
+                this.wander_phase = 1
+                this.wander_target = pick_wander_target(this, patrolling, this.id.to_i32() + (this.distance_walked * 0.13).to_i32())
+                this.facing.radians = this.idle_angle()
+            } else {
+                this.facing.radians = this.idle_angle()
+            }
+            this = clamp_stroller(mut this, patrolling)
+        },
+        _ => {
+            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.wander_phase = 0
+            this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
+            this.facing.radians = this.idle_angle()
+        },
+    }
+    this
+}
+
 fn begin_panic(mut st: GameState, mut this: zombie_gate.civilians.Civilian) -> zombie_gate.civilians.Civilian {
     emit(mut st, zombie_gate.core.EventKind.VillagerPanicked, this.variant, this.role.code(), this.snapshot_state_code(), this.position.x, this.position.y, 0.0, 0.0)
     this.activity = zombie_gate.civilians.Activity.Panicking
     this.calm_timer = zombie_gate.core.Timer.finished()
+    this.wander_phase = 0
+    this.wander_target = this.home_position
     this
 }
 
@@ -224,6 +336,9 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: GameSta
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
                 this.activity = zombie_gate.civilians.Activity.AtEase
+                this.wander_phase = 0
+                this.wander_target = this.home_position
+                this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
             } else {
                 this = this.guard_clamp()
             }
@@ -232,9 +347,10 @@ fn guard_coward_update(mut this: zombie_gate.civilians.Civilian, mut st: GameSta
             if scared_now {
                 this = begin_panic(mut st, mut this)
             } else {
-                this.activity = zombie_gate.civilians.Activity.AtEase
-                this.distance_walked += delta
-                this.facing.radians = this.idle_angle()
+                if this.activity != zombie_gate.civilians.Activity.Strolling {
+                    this.activity = zombie_gate.civilians.Activity.AtEase
+                }
+                this = idle_stroll(mut this, mut st, delta, true)
             }
         },
     }
@@ -247,20 +363,25 @@ fn guard_brave_update(mut this: zombie_gate.civilians.Civilian, mut st: GameStat
     if !threat.is_present {
         if this.activity == zombie_gate.civilians.Activity.Fighting {
             this.activity = zombie_gate.civilians.Activity.Returning
+            this.wander_phase = 0
         }
         if this.activity == zombie_gate.civilians.Activity.Returning {
             if this.move_towards(this.home_position.x, this.home_position.y, zombie_gate.civilians.WALK_SPEED, delta) {
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
                 this.activity = zombie_gate.civilians.Activity.AtEase
+                this.wander_phase = 0
+                this.wander_target = this.home_position
+                this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
                 this.facing.radians = this.idle_angle()
             } else {
                 this = this.guard_clamp()
             }
         } else {
-            this.activity = zombie_gate.civilians.Activity.AtEase
-            this.distance_walked += delta
-            this.facing.radians = this.idle_angle()
+            if this.activity != zombie_gate.civilians.Activity.Strolling {
+                this.activity = zombie_gate.civilians.Activity.AtEase
+            }
+            this = idle_stroll(mut this, mut st, delta, true)
         }
         return this
     }
@@ -305,14 +426,14 @@ fn camp_flee(mut this: zombie_gate.civilians.Civilian, threat: zombie_gate.civil
     let step = zombie_gate.civilians.FLEE_SPEED * delta
     let step_x = if pl > 0.001 { pvx / pl } else { vx }
     let step_y = if pl > 0.001 { pvy / pl } else { vy }
-    this.position.x = zombie_gate.core.clamp_f64(this.position.x + step_x * step, 30.0, 1250.0)
-    this.position.y = zombie_gate.core.clamp_f64(this.position.y + step_y * step, 30.0, 690.0)
+    this.position.x = zombie_gate.core.clamp_f64(this.position.x + step_x * step, 45.0, 1875.0)
+    this.position.y = zombie_gate.core.clamp_f64(this.position.y + step_y * step, 45.0, 1075.0)
     let cdx = this.position.x - zombie_gate.core.CASTLE_X
     let cdy = this.position.y - zombie_gate.core.CASTLE_Y
     let cd = std.f64.hypot(cdx, cdy)
-    if cd > 0.001 && cd < 222.0 {
-        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 222.0
-        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 222.0
+    if cd > 0.001 && cd < 333.0 {
+        this.position.x = zombie_gate.core.CASTLE_X + cdx / cd * 333.0
+        this.position.y = zombie_gate.core.CASTLE_Y + cdy / cd * 333.0
     }
     this.distance_walked += step
     this.facing.radians = std.f64.atan2(step_y, step_x)
@@ -344,12 +465,14 @@ fn camp_panic_logic(mut this: zombie_gate.civilians.Civilian, mut st: GameState,
                 this.position.x = this.home_position.x
                 this.position.y = this.home_position.y
                 this.activity = zombie_gate.civilians.Activity.AtEase
+                this.wander_phase = 0
+                this.wander_target = this.home_position
+                this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
                 this.facing.radians = this.idle_angle()
             }
         },
         _ => {
-            this.activity = zombie_gate.civilians.Activity.AtEase
-            this.facing.radians = this.idle_angle()
+            this = idle_stroll(mut this, mut st, delta, false)
         },
     }
     this
@@ -361,8 +484,12 @@ fn armed_camper_update(mut this: zombie_gate.civilians.Civilian, mut st: GameSta
         this.facing.radians = std.f64.atan2(threat.position.y - this.position.y, threat.position.x - this.position.x)
         this = strike_nearest_enemy(mut this, mut st, threat.position.x, threat.position.y)
     } else {
-        if this.activity == zombie_gate.civilians.Activity.Fighting { this.activity = zombie_gate.civilians.Activity.AtEase }
-        this.facing.radians = this.idle_angle()
+        if this.activity == zombie_gate.civilians.Activity.Fighting {
+            this.activity = zombie_gate.civilians.Activity.AtEase
+            this.wander_phase = 0
+            this.wander_timer = zombie_gate.core.Timer.starting(idle_rest_seconds(this))
+        }
+        this = idle_stroll(mut this, mut st, delta, false)
     }
     this
 }

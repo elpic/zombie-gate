@@ -25,14 +25,14 @@ pub const REANIMATION_SECONDS: f64 = 1.8
 // Castle guards: four armed defenders posted inside the courtyard who run to whatever part of the
 // wall is under attack (or chase intruders who have breached the walls).
 pub const MIEDOSO_CHANCE: f64 = 0.38             // chance any villager/guard is too scared to fight
-pub const GUARD_DEFENSE_RADIUS: f64 = 163.5      // stand just inside the wall to stab out at attackers
-pub const GUARD_MAX_RADIUS: f64 = 164.5          // guards never leave the curtain wall
-pub const GUARD_MIN_RADIUS: f64 = 86.0           // and never clip into the keep
+pub const GUARD_DEFENSE_RADIUS: f64 = 245.25      // stand just inside the wall to stab out at attackers
+pub const GUARD_MAX_RADIUS: f64 = 246.75          // guards never leave the curtain wall
+pub const GUARD_MIN_RADIUS: f64 = 129.0           // and never clip into the keep
 pub const GUARD_WALK_SPEED: f64 = 64.0
 pub const GUARD_CHASE_SPEED: f64 = 80.0
-pub const GUARD_ALERT_RADIUS: f64 = 235.0       // a threat this close to the castle pulls brave guards
-pub const GUARD_FEAR_RADIUS: f64 = 95.0         // a miedoso guard bolts when a threat is this close
-pub const GUARD_WALL_INNER_RADIUS: f64 = 168.0  // guards chase intruders inside the curtain wall
+pub const GUARD_ALERT_RADIUS: f64 = 352.5       // a threat this close to the castle pulls brave guards
+pub const GUARD_FEAR_RADIUS: f64 = 142.5         // a miedoso guard bolts when a threat is this close
+pub const GUARD_WALL_INNER_RADIUS: f64 = 252.0  // guards chase intruders inside the curtain wall
 pub const GUARD_CALM_SECONDS: f64 = 11.0
 
 // Some people will put down a neighbour who might be infected before they turn.
@@ -61,6 +61,9 @@ pub struct Civilian {
     pub calm_timer: zombie_gate.core.Timer,
     pub attack_cooldown: zombie_gate.core.Timer,
     pub facing: zombie_gate.core.Heading,
+    pub wander_target: zombie_gate.core.Position,
+    pub wander_timer: zombie_gate.core.Timer,
+    pub wander_phase: i32,
 }
 
 // ── Condition queries & transitions ──────────────────────────────────────────────────────────
@@ -121,7 +124,7 @@ pub fn Civilian.attack_damage(this: Civilian) -> f64 {
     this.weapon.damage() * this.experience.damage_multiplier()
 }
 
-/// Snapshot state code: 0 at ease, 1 panic, 2 infected, 3 huddle, 4 return, 5 fight, 6 dead body.
+/// Snapshot state code: 0 at ease, 1 panic, 2 infected, 3 huddle, 4 return, 5 fight, 6 dead body, 7 strolling.
 pub fn Civilian.snapshot_state_code(this: Civilian) -> i32 {
     match this.condition {
         .Healthy => this.activity.code(),
@@ -225,6 +228,9 @@ pub fn Civilian.new(id: u32, role: CivilianRole, pose: Pose, weapon: Weapon, var
         calm_timer: zombie_gate.core.Timer.finished(),
         attack_cooldown: zombie_gate.core.Timer.finished(),
         facing: zombie_gate.core.Heading.from_vector(0.0, 0.0),
+        wander_target: home_position,
+        wander_timer: zombie_gate.core.Timer.starting(1.6 + (id % 7u32).to_f64() * 0.75),
+        wander_phase: 0,
     }
     let resting = person.idle_angle()
     let placed = person

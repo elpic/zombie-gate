@@ -662,3 +662,41 @@ test "panicking villagers separate instead of stacking on one spot" {
     let c1 = st.civilians[1]
     assert std.f64.hypot(c0.position.x - c1.position.x, c0.position.y - c1.position.y) > 10.0
 }
+
+test "people stroll and patrol when no zombies are present; sleepers stay asleep" {
+    let st = zombie_gate.game.new_state(66u64)
+    let sleeper = st.civilians[0]
+    let i = 0u64
+    while i < st.civilians.len() {
+        let c = st.civilians[i]
+        if c.role == zombie_gate.civilians.CivilianRole.Sleeper { sleeper = c }
+        i += 1
+    }
+    let saw_stroll = false
+    let saw_guard_patrol = false
+    let moved_home = 0u64
+    let steps = 0u64
+    while steps < 700u64 {
+        zombie_gate.game.tick(mut st, 0.05)
+        steps += 1
+        let k = 0u64
+        while k < st.civilians.len() {
+            let c = st.civilians[k]
+            if c.activity == zombie_gate.civilians.Activity.Strolling {
+                saw_stroll = true
+                if c.role == zombie_gate.civilians.CivilianRole.CastleGuard { saw_guard_patrol = true }
+            }
+            let d2 = zombie_gate.core.squared_distance(c.position.x, c.position.y, c.home_position.x, c.home_position.y)
+            if c.id == sleeper.id {
+                assert d2 < 0.000001
+                assert c.activity == zombie_gate.civilians.Activity.AtEase
+            } else if d2 > 100.0 {
+                moved_home += 1
+            }
+            k += 1
+        }
+    }
+    assert saw_stroll
+    assert saw_guard_patrol
+    assert moved_home > 20u64
+}

@@ -1,23 +1,23 @@
 // Shared world layout & content tables — mirrors src/zombie_gate.blood.
-export const WORLD_W = 1280;
-export const WORLD_H = 720;
+export const WORLD_W = 1920;
+export const WORLD_H = 1120;
 export const WAVES = 10;
 export const START_GOLD = 260;
 export const GATE_MAX_HP = 1000;
 
 // Central castle stronghold; the eight approach roads converge on it from every direction.
-export const CASTLE = { x: 640, y: 350, rOuter: 182, rInner: 152, rGate: 176, rLight: 190 };
-export const GATE_POS = { x: 640, y: 350 };
+export const CASTLE = { x: 960, y: 560, rOuter: 273, rInner: 228, rGate: 264, rLight: 285 };
+export const GATE_POS = { x: 960, y: 560 };
 
 // Outer ring pads between the roads + inner courtyard pads (same order as the Blood core).
 export const PADS = [
-  { x: 917, y: 451 }, { x: 727, y: 590 }, { x: 532, y: 581 }, { x: 327, y: 496 },
-  { x: 363, y: 249 }, { x: 539, y: 73 }, { x: 760, y: 92 }, { x: 953, y: 204 },
-  { x: 548, y: 284 }, { x: 732, y: 284 }, { x: 548, y: 416 }, { x: 732, y: 416 },
+  { x: 1376, y: 712 }, { x: 1091, y: 920 }, { x: 798, y: 907 }, { x: 491, y: 779 },
+  { x: 545, y: 409 }, { x: 809, y: 145 }, { x: 1140, y: 173 }, { x: 1430, y: 341 },
+  { x: 822, y: 461 }, { x: 1098, y: 461 }, { x: 822, y: 659 }, { x: 1098, y: 659 },
 ];
 
 // Fixed mausoleum crypt positions (sim px) — mirrored as steering obstacles in the Blood core.
-export const CRYPTS = [[1021, 559], [929, 117], [177, 289], [262, 114]];
+export const CRYPTS = [[1532, 874], [1394, 211], [266, 469], [393, 206]];
 
 // Two complete cobbled roads from outside the valley into the castle gates.
 // (Zombies themselves now roam freely across the valley.)
@@ -48,8 +48,8 @@ export function buildLaneMetrics(pts) {
 
 // Road A: west road to the west gate (448,350). Road B: south-east road to the SE gate.
 export const ROAD_WP = [
-  [[-120, 474], [110, 478], [240, 408], [360, 405], [452, 350]],
-  [[1120, 840], [1030, 660], [890, 610], [815, 550], [773, 483]],
+  [[-180, 746], [165, 752], [360, 647], [540, 643], [678, 560]],
+  [[1680, 1295], [1545, 1025], [1335, 950], [1223, 860], [1160, 760]],
 ];
 export const ROADS = ROAD_WP.map((wp) => buildLaneMetrics(chaikin(wp, 3)));
 export const ROAD_TILE = 28.7; // world-texture tile size (sim px) matching the courtyard floor
@@ -140,47 +140,52 @@ export const ENEMIES = [
 ];
 
 // Campfire where all twelve villagers gather (sim px; mirrors CIV_FIRE_X/CIV_FIRE_Y in the Blood core).
-export const CIVILIAN_CAMP = { x: 236, y: 556 };
+export const CIVILIAN_CAMP = { x: 354, y: 869 };
 
 // Enterable caves cut into the mountain ring (world units; people are ~6 units tall).
 // rot = yaw of the opening's outward normal in the XZ plane (0 = faces +Z / south).
 export const CAVES = [
-  { name: 'Camp Hollow', x: -146, z: 54, rot: 1.15, width: 18, height: 14, depth: 22 },
-  { name: 'North Cavern', x: -52, z: -101, rot: 0.03, width: 22, height: 16, depth: 9 },
-  { name: 'Old Adit', x: 64, z: -101, rot: -0.10, width: 20, height: 15, depth: 9 },
+  { name: 'Camp Hollow', x: -219, z: 81, rot: 1.15, width: 27, height: 21, depth: 33 },
+  { name: 'North Cavern', x: -78, z: -152, rot: 0.03, width: 33, height: 24, depth: 14 },
+  { name: 'Old Adit', x: 96, z: -152, rot: -0.10, width: 30, height: 23, depth: 14 },
 ];
 
 // Small hamlet around the survivors' camp: timber-framed plaster cottages with thatched/slate
 // roofs, proportioned for the ~6-unit-tall people (doors 7.2u high, interiors 10u ceilings).
 export const HOMES = [
-  { x: -128, z: 74, rot: 0.28, variant: 0, seed: 701 },
-  { x: -80, z: 80, rot: -0.30, variant: 1, seed: 702 },
-  { x: -54, z: 60, rot: -1.10, variant: 2, seed: 703 },
+  // three inside the expanded curtain wall, facing the courtyard
+  { x: 23, z: 40, rot: -2.62, variant: 0, seed: 704, inside: true },
+  { x: -23, z: -40, rot: 0.52, variant: 1, seed: 705, inside: true },
+  { x: 23, z: -40, rot: -0.52, variant: 2, seed: 706, inside: true },
+  // three outside in the hamlet around the campfire
+  { x: -192, z: 111, rot: 0.28, variant: 0, seed: 701 },
+  { x: -120, z: 120, rot: -0.30, variant: 1, seed: 702 },
+  { x: -81, z: 90, rot: -1.10, variant: 2, seed: 703 },
 ];
 
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).
 export const CASTLE_TOWERS = Array.from({ length: 8 }, (_, k) => {
   const a = (22.5 + k * 45) * Math.PI / 180;
-  const x = CASTLE.x + Math.cos(a) * 176;
-  const y = CASTLE.y + Math.sin(a) * 176;
-  return { angle: a, x, y, flameX: x, flameY: y - 46 };
+  const x = CASTLE.x + Math.cos(a) * 264;
+  const y = CASTLE.y + Math.sin(a) * 264;
+  return { angle: a, x, y, flameX: x, flameY: y - 69 };
 });
 
 // Warm braziers / bonfires along the approaches + the wall towers + the keep windows.
 export const FLAMES = [
-  { x: 640, y: 282, z: 70, r: 330, i: 1.25, kind: 'keep' },
+  { x: 960, y: 458, z: 105, r: 495, i: 1.25, kind: 'keep' },
   ...CASTLE_TOWERS.map((tw, i) => ({
-    x: tw.flameX, y: tw.flameY, z: 48, r: 235, i: 1.4, kind: 'castle', idx: i,
+    x: tw.flameX, y: tw.flameY, z: 72, r: 352, i: 1.4, kind: 'castle', idx: i,
   })),
-  { x: 236, y: 556, z: 48, r: 245, i: 1.8, kind: 'brazier' },   // survivors' camp fire
-  { x: 1130, y: 600, z: 48, r: 245, i: 1.75, kind: 'brazier' },
-  { x: 330, y: 180, z: 48, r: 240, i: 1.7, kind: 'brazier' },
-  { x: 1036, y: 132, z: 48, r: 240, i: 1.7, kind: 'brazier' },
+  { x: 354, y: 869, z: 72, r: 368, i: 1.8, kind: 'brazier' },   // survivors' camp fire
+  { x: 1695, y: 935, z: 72, r: 368, i: 1.75, kind: 'brazier' },
+  { x: 495, y: 305, z: 72, r: 360, i: 1.7, kind: 'brazier' },
+  { x: 1554, y: 233, z: 72, r: 360, i: 1.7, kind: 'brazier' },
 ];
 // Cold green spirit lights in the outer graveyard.
 export const SPIRIT_LIGHTS = [
-  { x: 96, y: 646, r: 240, i: 0.7, color: [0.34, 0.85, 0.5] },
-  { x: 1180, y: 78, r: 220, i: 0.55, color: [0.36, 0.82, 0.62] },
+  { x: 144, y: 1004, r: 360, i: 0.7, color: [0.34, 0.85, 0.5] },
+  { x: 1770, y: 152, r: 330, i: 0.55, color: [0.36, 0.82, 0.62] },
 ];
 
 export const MOON_DIR = [-0.42, -0.62, 0.66];

@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
-import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=4';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=8';
+import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=5';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=9';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,6 +71,7 @@ function personConditionText(c) {
   if (c.state === 3) return 'Huddled';
   if (c.state === 4) return 'Returning';
   if (c.state === 5) return 'Fighting';
+  if (c.state === 7) return 'Strolling / chores';
   if (c.pose === 2) return 'Sleeping';
   if (c.role === 1) return 'On watch';
   return 'At ease';
@@ -142,7 +143,7 @@ function findPad(wx_, wy_) {
 
 // ── Wasm / snapshot ───────────────────────────────────────────────────────────────────────────
 async function initWasm() {
-  const bytes = await fetch('zombie_gate.wasm?v=29').then((r) => r.arrayBuffer());
+  const bytes = await fetch('zombie_gate.wasm?v=31').then((r) => r.arrayBuffer());
   const { instance } = await WebAssembly.instantiate(bytes, {});
   ex = instance.exports;
   memory = ex.memory;

@@ -5,7 +5,7 @@ pub const SEGMENT_COUNT: u64 = 16u64
 
 pub const SEGMENT_ANGLE: f64 = 0.39269908169872414 // 2*pi / 16
 
-pub const KEEP_RADIUS: f64 = 74.0
+pub const KEEP_RADIUS: f64 = 111.0
 
 pub const GATE_HEALTH: f64 = 180.0
 
