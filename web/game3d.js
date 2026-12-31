@@ -1,6 +1,6 @@
 // Zombie Gate — browser shell for the Three.js 3D world. Blood wasm remains the simulation core.
-import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=3';
-import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=6';
+import { WORLD_W, WORLD_H, PADS, TOWERS, towerStats, WAVES, GATE_MAX_HP, GATE_POS } from './config.js?v=4';
+import { World3D, loadAssets, wx, wz, S } from './world3d.js?v=8';
 import { Audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);

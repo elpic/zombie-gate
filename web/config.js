@@ -150,6 +150,14 @@ export const CAVES = [
   { name: 'Old Adit', x: 64, z: -101, rot: -0.10, width: 20, height: 15, depth: 9 },
 ];
 
+// Small hamlet around the survivors' camp: timber-framed plaster cottages with thatched/slate
+// roofs, proportioned for the ~6-unit-tall people (doors 7.2u high, interiors 10u ceilings).
+export const HOMES = [
+  { x: -128, z: 74, rot: 0.28, variant: 0, seed: 701 },
+  { x: -80, z: 80, rot: -0.30, variant: 1, seed: 702 },
+  { x: -54, z: 60, rot: -1.10, variant: 2, seed: 703 },
+];
+
 // Eight wall towers ring the keep (drawn by art.drawCastle, lit from these flames).
 export const CASTLE_TOWERS = Array.from({ length: 8 }, (_, k) => {
   const a = (22.5 + k * 45) * Math.PI / 180;

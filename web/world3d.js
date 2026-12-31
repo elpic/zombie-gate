@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES } from './config.js?v=3';
+import { PADS, ROADS, ROAD_TILE, CASTLE, CASTLE_TOWERS, FLAMES, SPIRIT_LIGHTS, TOWERS, LAYERS, CRYPTS, CIVILIAN_CAMP, CAVES, HOMES } from './config.js?v=4';
 
 export const S = 0.25;                       // world scale: simulation px -> three units
 export const wx = (x) => (x - CASTLE.x) * S;
@@ -50,11 +50,19 @@ function simDistToBraziers(x, y) {
   for (const f of FLAMES) if (f.kind === 'brazier') m = Math.min(m, Math.hypot(f.x - x, f.y - y));
   return m;
 }
+function simDistToHomes(x, y) {
+  let m = 1e9;
+  for (const h of HOMES) {
+    const hx = h.x / S + CASTLE.x, hy = h.z / S + CASTLE.y;
+    m = Math.min(m, Math.hypot(hx - x, hy - y));
+  }
+  return m;
+}
 
 // ── Assets / materials ───────────────────────────────────────────────────────────────────────
 export async function loadAssets(base = 'assets/tex/') {
   const loader = new THREE.TextureLoader();
-  const names = ['grass', 'dirt', 'cobble', 'stone', 'wood', 'roof', 'metal', 'banner', 'noise', 'crystal', 'bark', 'fog'];
+  const names = ['grass', 'dirt', 'cobble', 'stone', 'wood', 'roof', 'metal', 'banner', 'noise', 'crystal', 'bark', 'fog', 'plaster', 'thatch'];
   const tex = {};
   await Promise.all(names.map(async (n) => {
     const [map, nrm] = await Promise.all([
@@ -129,6 +137,9 @@ export function createMaterials(tex, maxAniso = 8) {
     stoneTrim: std('stone', 1.5, 0.8, 0xffffff, { roughness: 0.9 }),
     wood: std('wood', 1.4, 1.1, 0xe3d3bd, { roughness: 0.9 }),
     woodDark: std('wood', 1.4, 1.1, 0x9c866f, { roughness: 0.92 }),
+    plaster: std('plaster', 2.1, 1.5, 0xa79b85, { roughness: 0.95, normalScale: new THREE.Vector2(1.25, 1.25) }),
+    thatch: std('thatch', 2.2, 1.7, 0xb09467, { roughness: 0.96, normalScale: new THREE.Vector2(1.4, 1.4) }),
+    timber: std('wood', 2.4, 1.7, 0x5f4d3a, { roughness: 0.9, normalScale: new THREE.Vector2(1.15, 1.15) }),
     // bright weathered timber for the breakable gates (reads clearly even in the night shadow)
     gateWood: std('wood', 1.25, 0.95, 0xffe9c8, { roughness: 0.82, emissive: 0x4a2c12, emissiveIntensity: 0.6 }),
     gateWoodDark: std('wood', 1.25, 0.95, 0xd9b58a, { roughness: 0.86, emissive: 0x3a220e, emissiveIntensity: 0.55 }),
@@ -661,6 +672,7 @@ export function buildTerrain(mats) {
     if (simDistToCastle(x, y) < 244) return false;
     if (simDistToCamp(x, y) < 50) return false;
     if (simDistToBraziers(x, y) < 32) return false;
+    if (simDistToHomes(x, y) < 68) return false;
     for (const o of occupied) if (Math.hypot(o[0] - x, o[1] - y) < spacing) return false;
     return true;
   };
@@ -762,7 +774,7 @@ export function buildTerrain(mats) {
   for (let i = 0; i < 170; i++) {
     const x = 20 + rng() * 1240, y = 24 + rng() * 620;
     if (simDistToRoads(x, y) < 36 || simDistToCastle(x, y) < 236 || simDistToPads(x, y) < 48) continue;
-    if (simDistToCamp(x, y) < 42 || simDistToBraziers(x, y) < 26) continue;
+    if (simDistToCamp(x, y) < 42 || simDistToBraziers(x, y) < 26 || simDistToHomes(x, y) < 62) continue;
     const s = mesh(scrubGeo, scrubMat, wx(x), 0.5, wz(y), false, false);
     s.scale.set(0.7 + rng() * 0.9, 0.6 + rng() * 1.1, 0.7 + rng() * 0.9);
     s.rotation.y = rng() * 3;
@@ -780,6 +792,185 @@ export function buildTerrain(mats) {
     fires.push({ x: X, y: 1.2, z: Z, kind: 'bonfire', size: 1.0, lightY: 2.0, radius: 24, intensity: 55, color: 0xffa04a });
   }
   return { group: root, fires };
+}
+
+// ── Village homes: human-scaled timber-framed cottages around the campfire ──────────────────
+function addCottageWindow(parent, mats, x, y, z, ry, w, h, mode = 'warm') {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = ry;
+  const paneMat = mode === 'warm' ? mats.windowWarm : mode === 'dim' ? mats.windowDim : mats.windowUnlit;
+  const frame = mats.timber;
+  g.add(mesh(new THREE.BoxGeometry(w + 0.46, h + 0.46, 0.16), mats.darkRecess, 0, 0, 0.02, false));
+  g.add(mesh(new THREE.BoxGeometry(w, h, 0.08), paneMat, 0, 0, 0.08, false));
+  const fw = 0.26;
+  g.add(mesh(new THREE.BoxGeometry(w + fw * 2, fw, 0.34), frame, 0, h / 2 + fw / 2, 0.10));
+  g.add(mesh(new THREE.BoxGeometry(w + fw * 2, fw, 0.34), frame, 0, -h / 2 - fw / 2, 0.10));
+  g.add(mesh(new THREE.BoxGeometry(fw, h + fw * 2, 0.34), frame, -w / 2 - fw / 2, 0, 0.10));
+  g.add(mesh(new THREE.BoxGeometry(fw, h + fw * 2, 0.34), frame, w / 2 + fw / 2, 0, 0.10));
+  g.add(mesh(new THREE.BoxGeometry(0.10, h, 0.10), mats.iron, 0, 0, 0.14, false));
+  g.add(mesh(new THREE.BoxGeometry(w, 0.10, 0.10), mats.iron, 0, 0, 0.14, false));
+  g.add(mesh(new THREE.BoxGeometry(w + 0.95, 0.24, 0.62), mats.stoneTrim, 0, -h / 2 - 0.46, 0.24));
+  parent.add(g);
+}
+
+function makeCottage(mats, variant, seed) {
+  const rng = mulberry32(seed);
+  const g = new THREE.Group();
+  const W = [16.0, 16.8, 15.0][variant];
+  const D = [12.0, 12.4, 11.2][variant];
+  const wallH = [10.4, 10.8, 10.2][variant];
+  const roofH = [6.8, 7.2, 6.2][variant];
+  const baseY = 1.0;
+  const wallT = 0.55;
+  const roofMat = variant === 2 ? mats.roof : mats.thatch;
+  const roofThick = variant === 2 ? 0.42 : 0.85;
+  const plaster = mats.plaster;
+  const timber = mats.timber;
+
+  // rough stone plinth, floor and timber-framed hollow shell
+  g.add(mesh(new THREE.BoxGeometry(W + 1.2, baseY, D + 1.2), mats.stoneDark, 0, baseY / 2, 0));
+  g.add(mesh(new THREE.BoxGeometry(W + 1.34, 0.22, D + 1.34), mats.stoneTrim, 0, baseY - 0.12, 0));
+  g.add(mesh(new THREE.BoxGeometry(W - 0.8, 0.14, D - 0.8), mats.woodDark, 0, baseY + 0.07, 0, false, true));
+  const wy = baseY + wallH / 2;
+  g.add(mesh(new THREE.BoxGeometry(W, wallH, wallT), plaster, 0, wy, -D / 2 + wallT / 2));
+  g.add(mesh(new THREE.BoxGeometry(wallT, wallH, D), plaster, -W / 2 + wallT / 2, wy, 0));
+  g.add(mesh(new THREE.BoxGeometry(wallT, wallH, D), plaster, W / 2 - wallT / 2, wy, 0));
+
+  const dw = 3.8, dh = 7.2;
+  const doorX = variant === 1 ? W * 0.10 : -W * 0.09;
+  const lw = (doorX - dw / 2) + W / 2;
+  const rw = W / 2 - (doorX + dw / 2);
+  if (lw > 0.15) g.add(mesh(new THREE.BoxGeometry(lw, wallH, wallT), plaster, (-W / 2 + doorX - dw / 2) / 2, wy, D / 2 - wallT / 2));
+  if (rw > 0.15) g.add(mesh(new THREE.BoxGeometry(rw, wallH, wallT), plaster, (doorX + dw / 2 + W / 2) / 2, wy, D / 2 - wallT / 2));
+  const headH = wallH - dh;
+  g.add(mesh(new THREE.BoxGeometry(dw, headH, wallT), plaster, doorX, baseY + dh + headH / 2, D / 2 - wallT / 2));
+
+  // plaster gable ends
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-W / 2, 0); gableShape.lineTo(W / 2, 0); gableShape.lineTo(0, roofH); gableShape.closePath();
+  const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: wallT, bevelEnabled: false });
+  g.add(mesh(gableGeo, plaster, 0, baseY + wallH, D / 2 - wallT, true, true));
+  const gableBack = mesh(gableGeo, plaster, 0, baseY + wallH, -D / 2, true, true);
+  g.add(gableBack);
+
+  // steep thatched / slate roof slabs + ridge cap
+  const eaveOut = 1.05;
+  const eaveZ = D / 2 + eaveOut;
+  const drop = roofH + 0.25;
+  const slopeLen = Math.hypot(eaveZ, drop) + 0.35;
+  const angle = Math.atan2(drop, eaveZ);
+  const ridgeY = baseY + wallH + roofH;
+  for (const side of [-1, 1]) {
+    const slab = mesh(new THREE.BoxGeometry(W + 2.5, roofThick, slopeLen), roofMat, 0, ridgeY - drop / 2 + 0.18, side * eaveZ / 2);
+    slab.rotation.x = side * angle;
+    g.add(slab);
+  }
+  g.add(mesh(new THREE.BoxGeometry(W + 2.9, 0.55, 1.0), roofMat, 0, ridgeY + 0.38, 0));
+  if (variant !== 2) {
+    // straw ridge rope and a few loose thatch tufts
+    g.add(mesh(new THREE.BoxGeometry(W + 2.95, 0.14, 0.35), mats.woodDark, 0, ridgeY + 0.72, 0, false));
+  }
+
+  // dark oak timber frame: corner posts, top plates, sills, gable king posts and braces
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(0.58, wallH + 0.25, 0.58), timber, sx * (W / 2 - 0.06), wy, sz * (D / 2 - 0.06)));
+  }
+  for (const sz of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(W + 0.35, 0.5, 0.48), timber, 0, baseY + wallH - 0.24, sz * (D / 2 + 0.02)));
+    g.add(mesh(new THREE.BoxGeometry(W + 0.35, 0.42, 0.44), timber, 0, baseY + 0.23, sz * (D / 2 + 0.02)));
+  }
+  for (const sx of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(0.48, 0.5, D + 0.35), timber, sx * (W / 2 + 0.02), baseY + wallH - 0.24, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.44, 0.42, D + 0.35), timber, sx * (W / 2 + 0.02), baseY + 0.23, 0));
+  }
+  const gableBraceLen = Math.hypot(W / 2, roofH) * 0.92;
+  const gableAngle = Math.atan2(W / 2, roofH);
+  for (const sz of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(0.38, roofH * 0.78, 0.32), timber, 0, baseY + wallH + roofH * 0.44, sz * (D / 2 + 0.03)));
+    for (const sx of [-1, 1]) {
+      const brace = mesh(new THREE.BoxGeometry(0.28, gableBraceLen, 0.3), timber,
+        sx * W * 0.21, baseY + wallH + roofH * 0.36, sz * (D / 2 + 0.03));
+      brace.rotation.z = sx * gableAngle;
+      g.add(brace);
+    }
+  }
+
+  // doorway: timber posts + stone lintel, plank door with iron strap hinges and handle
+  for (const sx of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(0.48, dh + 0.4, 0.8), timber, doorX + sx * (dw / 2 + 0.18), baseY + dh / 2, D / 2 + 0.06));
+  }
+  g.add(mesh(new THREE.BoxGeometry(dw + 1.5, 0.58, 0.95), mats.stoneTrim, doorX, baseY + dh + 0.36, D / 2 + 0.08));
+  g.add(mesh(new THREE.BoxGeometry(dw + 0.9, 0.22, 1.15), mats.stoneDark, doorX, baseY + 0.12, D / 2 + 0.25));
+  g.add(mesh(new THREE.BoxGeometry(dw - 0.15, dh - 0.1, 0.36), mats.timber, doorX, baseY + dh / 2, D / 2 + 0.02));
+  for (const y of [baseY + dh * 0.25, baseY + dh * 0.75]) {
+    g.add(mesh(new THREE.BoxGeometry(dw - 0.4, 0.28, 0.1), mats.metalDark, doorX, y, D / 2 + 0.23, false));
+  }
+  g.add(mesh(new THREE.TorusGeometry(0.24, 0.07, 6, 12), mats.iron, doorX + dw * 0.28, baseY + dh * 0.48, D / 2 + 0.26, false));
+
+  // windows: front pair, side windows, warm gable loft windows
+  const frontPanels = [];
+  if (lw > 4.1) frontPanels.push(-W / 2 + lw / 2);
+  if (rw > 4.1) frontPanels.push(doorX + dw / 2 + rw / 2);
+  const fwW = 2.1, fwH = 2.9, winY = baseY + wallH * 0.56;
+  frontPanels.forEach((wx, i) => {
+    addCottageWindow(g, mats, wx, winY, D / 2 + 0.03, 0, fwW, fwH, i === 0 ? 'warm' : (variant === 1 ? 'dim' : 'warm'));
+  });
+  addCottageWindow(g, mats, -W / 2 - 0.03, winY, -D * 0.12, -Math.PI / 2, fwW * 0.9, fwH * 0.94, variant === 0 ? 'warm' : 'dim');
+  addCottageWindow(g, mats, W / 2 + 0.03, winY, D * 0.10, Math.PI / 2, fwW * 0.9, fwH * 0.94, variant === 2 ? 'warm' : 'dim');
+  addCottageWindow(g, mats, 0, baseY + wallH + roofH * 0.33, D / 2 + 0.03, 0, 1.55, 2.1, 'warm');
+  addCottageWindow(g, mats, 0, baseY + wallH + roofH * 0.33, -D / 2 - 0.03, Math.PI, 1.35, 1.85, 'dim');
+
+  // stone chimney with cap and thin curl of smoke
+  const chX = variant === 1 ? -W * 0.28 : W * 0.30;
+  const chZ = -D * 0.18;
+  const chTop = ridgeY + 2.4;
+  const chH = chTop - (baseY + wallH - 1.2);
+  g.add(mesh(new THREE.BoxGeometry(1.9, chH, 1.8), mats.stone, chX, baseY + wallH - 1.2 + chH / 2, chZ));
+  g.add(mesh(new THREE.BoxGeometry(2.35, 0.32, 2.2), mats.stoneTrim, chX, chTop + 0.1, chZ));
+  g.add(mesh(new THREE.BoxGeometry(1.25, 0.7, 1.1), mats.stoneDark, chX, chTop + 0.55, chZ));
+  g.add(mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.8, 8), mats.iron, chX, chTop + 1.15, chZ));
+
+  // lived-in details: bench, barrel, crate, firewood and a small warm door lantern
+  const benchX = doorX + (variant === 1 ? -dw * 0.92 : dw * 0.95);
+  const benchZ = D / 2 + 1.35;
+  const bench = new THREE.Group();
+  bench.add(mesh(new THREE.BoxGeometry(3.3, 0.32, 1.05), mats.wood, 0, 1.35, 0));
+  for (const sx of [-1, 1]) bench.add(mesh(new THREE.BoxGeometry(0.28, 1.3, 0.85), mats.timber, sx * 1.25, 0.65, 0));
+  bench.position.set(benchX, 0, benchZ);
+  bench.rotation.y = (rng() - 0.5) * 0.4;
+  g.add(bench);
+  const barrel = makeBarrel(mats);
+  barrel.scale.setScalar(0.82);
+  barrel.position.set(doorX + (variant === 1 ? dw * 1.0 : -dw * 0.98), 0, D / 2 + 1.05);
+  g.add(barrel);
+  const crate = makeCrate(mats, rng);
+  crate.scale.setScalar(0.82);
+  crate.position.set(-W / 2 - 1.0, 0, D * 0.10);
+  g.add(crate);
+  // firewood stack against the back/side wall
+  for (let i = 0; i < 9; i++) {
+    const lg = mesh(new THREE.CylinderGeometry(0.28, 0.31, 2.6, 6), mats.wood, -W / 2 - 0.95, 0.36 + Math.floor(i / 3) * 0.55, -D * 0.20 + (i % 3) * 0.62);
+    lg.rotation.x = Math.PI / 2;
+    lg.rotation.z = (rng() - 0.5) * 0.15;
+    g.add(lg);
+  }
+  const bracket = mesh(new THREE.BoxGeometry(0.75, 0.14, 0.16), mats.iron, doorX + dw / 2 + 1.15, baseY + dh - 0.9, D / 2 + 0.38, false);
+  g.add(bracket);
+  g.add(mesh(new THREE.SphereGeometry(0.30, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb35c }), doorX + dw / 2 + 1.15, baseY + dh - 1.4, D / 2 + 0.62, false, false));
+
+  return g;
+}
+
+export function buildVillageHomes(mats) {
+  const root = new THREE.Group();
+  for (const h of HOMES) {
+    const cottage = makeCottage(mats, h.variant, h.seed);
+    cottage.position.set(h.x, 0, h.z);
+    cottage.rotation.y = h.rot;
+    root.add(cottage);
+  }
+  return mergeStaticGroup(root);
 }
 
 // ── Procedural mountain ranges, rock ridges & enterable caves ────────────────────────────────
@@ -1596,10 +1787,14 @@ export function buildCastle(mats) {
   addWindow(keep, mats, 5.98, 43.0, 0.4, Math.PI / 2, 0.42, 1.3, 'dim', 'slit');
   addWindow(keep, mats, -5.98, 43.0, -0.4, -Math.PI / 2, 0.42, 1.3, 'unlit', 'slit');
   // keep great door (south face +Z)
-  keep.add(mesh(new THREE.BoxGeometry(4.4, 6.4, 0.45), mats.stoneTrim, 0, 3.2, 7.55));
-  keep.add(mesh(new THREE.BoxGeometry(3.4, 5.6, 0.45), mats.woodDark, 0, 2.8, 7.75));
-  keep.add(mesh(new THREE.CylinderGeometry(1.75, 1.75, 0.45, 14, 1, false, 0, Math.PI), mats.woodDark, 0, 5.6, 7.75, false).rotateX?.(Math.PI / 2));
-  keep.add(mesh(new THREE.BoxGeometry(3.6, 0.3, 0.5), mats.metalDark, 0, 3.4, 7.82, false));
+  keep.add(mesh(new THREE.BoxGeometry(5.7, 8.6, 0.45), mats.stoneTrim, 0, 4.3, 7.55));
+  keep.add(mesh(new THREE.BoxGeometry(4.5, 7.6, 0.45), mats.woodDark, 0, 3.8, 7.75));
+  keep.add(mesh(new THREE.CylinderGeometry(2.25, 2.25, 0.45, 16, 1, false, 0, Math.PI), mats.woodDark, 0, 7.6, 7.75, false).rotateX?.(Math.PI / 2));
+  for (const hy of [2.4, 4.8, 6.8]) {
+    keep.add(mesh(new THREE.BoxGeometry(4.2, 0.26, 0.5), mats.metalDark, 0, hy, 7.98, false));
+  }
+  keep.add(mesh(new THREE.TorusGeometry(0.32, 0.09, 6, 12), mats.iron, 1.35, 4.0, 8.04, false));
+  keep.add(mesh(new THREE.BoxGeometry(0.8, 0.5, 0.16), mats.iron, 1.35, 4.0, 7.98, false));
   // banners on the keep front
   const banMat = mats.banner;
   for (const sx of [-4.4, 4.4]) {
@@ -2874,8 +3069,9 @@ export class World3D {
     this.wallRoot = castle.wallRoot;
     this.wallSegs = castle.wallSegs;
     this.scene.add(castle.wallRoot);
+    const homes = buildVillageHomes(this.mats);
     const staticRoot = new THREE.Group();
-    staticRoot.add(terrain.group, castle.group);
+    staticRoot.add(terrain.group, castle.group, homes);
 
     // fire lights + particle emitters
     const allFires = [...terrain.fires, ...castle.fires];
